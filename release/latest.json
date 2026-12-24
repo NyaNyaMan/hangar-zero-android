@@ -1,7 +1,7 @@
 {
-  "version_name": "0.1.0",
-  "version_code": 1,
-  "changelog": "Release v0.1.0",
-  "sha256": "b8382d332e7069d2672e8e06efdbdbdd9ecc313a9613ba1c3f7e420ba061ac2b",
-  "apk_url": "https://github.com/NyaNyaMan/hangar-zero-android/releases/download/v0.1.0/hangar-zero-android-arm64-v0.1.0.apk"
+  "version_name": "0.1.1",
+  "version_code": 2,
+  "changelog": "接入 @nyanyaman/hz-ytdlp-plugins 规则插件热更新与 13 平台识别；移除 --force-ipv4；优化国内代理绕过与 B 站风控提示",
+  "sha256": "9bb8229f7139b63118fb5efbab890a6c0c94c3e561c99c63044121e8cf5dbc0f",
+  "apk_url": "https://github.com/NyaNyaMan/hangar-zero-android/releases/download/v0.1.1/hangar-zero-android-arm64-v0.1.1.apk"
 }
