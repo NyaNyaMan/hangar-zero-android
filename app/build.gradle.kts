@@ -15,8 +15,8 @@ android {
         applicationId = "com.hangarzero.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = envVersionCode ?: 1
-        versionName = envVersionName ?: "0.1.0"
+        versionCode = envVersionCode ?: 2
+        versionName = envVersionName ?: "0.1.1"
 
         ndk {
             abiFilters += "arm64-v8a"
