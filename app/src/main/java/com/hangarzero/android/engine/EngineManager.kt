@@ -24,11 +24,13 @@ import java.io.IOException
 
 data class EffectiveNetworkOptions(
     val proxyOption: String?,
-    val forceIpv4: Boolean,
     val description: String,
 )
 
-class EngineManager(private val context: Context) {
+class EngineManager(
+    private val context: Context,
+    private val pluginManager: YtdlpPluginManager,
+) {
     private val initMutex = Mutex()
     @Volatile
     private var initialized = false
@@ -59,13 +61,34 @@ class EngineManager(private val context: Context) {
         }
     }
 
+    fun installedPluginVersion(): String? = pluginManager.installedVersion()
+
     suspend fun updateYtDlp(): String = withContext(Dispatchers.IO) {
         ensureInitialized()
-        when (YoutubeDL.getInstance().updateYoutubeDL(context, YoutubeDL.UpdateChannel.STABLE)) {
-            YoutubeDL.UpdateStatus.DONE -> "已更新至最新稳定版 (${YoutubeDL.getInstance().version(context) ?: ""})"
-            YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE -> "当前已是最新稳定版 (${YoutubeDL.getInstance().version(context) ?: ""})"
-            null -> "更新完成"
+        var ytdlpMsg: String? = null
+        var ytdlpErr: String? = null
+        try {
+            ytdlpMsg = when (YoutubeDL.getInstance().updateYoutubeDL(context, YoutubeDL.UpdateChannel.STABLE)) {
+                YoutubeDL.UpdateStatus.DONE -> "yt-dlp 已更新 (${YoutubeDL.getInstance().version(context) ?: ""})"
+                YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE -> "yt-dlp 已最新 (${YoutubeDL.getInstance().version(context) ?: ""})"
+                null -> "yt-dlp 更新完成"
+            }
+        } catch (e: Exception) {
+            ytdlpErr = "yt-dlp 本体更新失败 (${e.message ?: "请检查网络或代理"})"
         }
+
+        var pluginMsg: String? = null
+        var pluginErr: String? = null
+        try {
+            pluginMsg = pluginManager.syncPlugins()
+        } catch (e: Exception) {
+            pluginErr = "插件同步失败 (${e.message ?: "network error"})"
+        }
+
+        if (ytdlpMsg == null && pluginMsg == null) {
+            throw IOException(listOfNotNull(ytdlpErr, pluginErr).joinToString("；"))
+        }
+        listOfNotNull(ytdlpMsg ?: ytdlpErr, pluginMsg ?: pluginErr).joinToString("；")
     }
 
     fun getTempCacheSizeBytes(): Long {
@@ -102,13 +125,22 @@ class EngineManager(private val context: Context) {
             onLog("info", "已从分享文本自动提取链接: $cleanUrl")
         }
 
-        val platform = UrlExtractor.detectPlatform(cleanUrl)
-        val netOpts = resolveNetworkOptions(cleanUrl, settings)
-        onLog("info", "识别平台: ${platform.displayLabel} | ${netOpts.description}")
+        val rules = pluginManager.currentRules()
+        val matchedPlatform = rules.matchPlatform(cleanUrl)
+        val platformLabel = matchedPlatform?.name ?: UrlExtractor.detectPlatform(cleanUrl).displayLabel
+        val isTwitter = matchedPlatform?.id == "twitter" ||
+            UrlExtractor.detectPlatform(cleanUrl) == MediaPlatform.TWITTER_X
+        val netOpts = resolveNetworkOptions(cleanUrl, settings, rules)
+        val hasPlugins = pluginManager.hasInstalledPlugins()
+
+        onLog(
+            "info",
+            "识别平台: $platformLabel | ${netOpts.description}${if (hasPlugins) " | 已加载插件" else ""}",
+        )
 
         val workDir = File(cacheRoot, taskId).apply { mkdirs() }
         try {
-            if (platform == MediaPlatform.TWITTER_X) {
+            if (isTwitter) {
                 executeTwitterFlow(taskId, cleanUrl, spec, netOpts, workDir, onProgress, onLog)
             } else {
                 executeGenericFlow(taskId, cleanUrl, spec, netOpts, workDir, onProgress, onLog)
@@ -119,10 +151,10 @@ class EngineManager(private val context: Context) {
             throw e
         } catch (e: Exception) {
             val rawMsg = e.message.orEmpty()
-            val friendly = friendlyRiskControlMessage(rawMsg)
-            if (friendly != null) {
+            val hint = rules.matchErrorHint(rawMsg, isBilibili = rules.isBilibili(cleanUrl))
+            if (hint != null) {
                 onLog("err", "[yt-dlp 原始错误] $rawMsg")
-                throw IOException(friendly, e)
+                throw IOException(hint, e)
             }
             throw e
         } finally {
@@ -377,8 +409,8 @@ class EngineManager(private val context: Context) {
         if (opts.proxyOption != null) {
             req.addOption("--proxy", opts.proxyOption)
         }
-        if (opts.forceIpv4) {
-            req.addOption("--force-ipv4")
+        if (pluginManager.hasInstalledPlugins()) {
+            req.addOption("--plugin-dirs", pluginManager.pluginsDir.absolutePath)
         }
     }
 
@@ -388,40 +420,37 @@ class EngineManager(private val context: Context) {
     }
 
     companion object {
-        const val RISK_CONTROL_MESSAGE =
-            "触发平台风控（常见于代理把 b23.tv / bilibili.com 路由到了海外节点），请检查代理规则直连设置或稍后重试"
-
-        fun resolveNetworkOptions(url: String, settings: AppSettings): EffectiveNetworkOptions {
-            val isDomestic = UrlExtractor.isDomesticPlatform(url)
+        fun resolveNetworkOptions(
+            url: String,
+            settings: AppSettings,
+            rules: PlatformRules = YtdlpPluginManager.DEFAULT_RULES,
+        ): EffectiveNetworkOptions {
+            val isDomestic = rules.isDomestic(url)
             val customProxy = settings.activeProxyUrl
             return when {
-                isDomestic && settings.bypassProxyForDomestic -> EffectiveNetworkOptions(
-                    proxyOption = "",
-                    forceIpv4 = true,
-                    description = "国内平台直连（--proxy \"\" + --force-ipv4）",
-                )
+                isDomestic && settings.bypassProxyForDomestic && customProxy != null ->
+                    EffectiveNetworkOptions(
+                        proxyOption = "",
+                        description = "国内平台直连（已绕过自定义代理 --proxy \"\"）",
+                    )
 
-                isDomestic -> EffectiveNetworkOptions(
-                    proxyOption = customProxy,
-                    forceIpv4 = true,
-                    description = "国内平台（代理: ${customProxy ?: "直连"} + --force-ipv4）",
-                )
+                isDomestic && settings.bypassProxyForDomestic ->
+                    EffectiveNetworkOptions(
+                        proxyOption = null,
+                        description = "国内平台直连",
+                    )
 
                 else -> EffectiveNetworkOptions(
                     proxyOption = customProxy,
-                    forceIpv4 = false,
                     description = "代理: ${customProxy ?: "直连"}",
                 )
             }
         }
 
-        fun friendlyRiskControlMessage(rawError: String): String? {
-            val lower = rawError.lowercase()
-            val hit = lower.contains("http error 412") ||
-                lower.contains("412 precondition") ||
-                lower.contains("http error 403") ||
-                lower.contains("403 forbidden")
-            return if (hit) RISK_CONTROL_MESSAGE else null
-        }
+        fun friendlyRiskControlMessage(
+            rawError: String,
+            isBilibili: Boolean = true,
+            rules: PlatformRules = YtdlpPluginManager.DEFAULT_RULES,
+        ): String? = rules.matchErrorHint(rawError, isBilibili = isBilibili)
     }
 }

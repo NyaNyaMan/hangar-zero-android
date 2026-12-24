@@ -51,9 +51,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hangarzero.android.HangarZeroApp
 import com.hangarzero.android.core.MediaPlatform
 import com.hangarzero.android.core.UrlExtractor
 import com.hangarzero.android.engine.TwitterOutputMode
+import com.hangarzero.android.engine.YtdlpPluginManager
 import com.hangarzero.android.service.DownloadQuality
 import com.hangarzero.android.service.TaskForegroundService
 import com.hangarzero.android.service.TaskSpec
@@ -408,7 +410,17 @@ fun UrlOptionsContent(
     onCancel: () -> Unit,
 ) {
     val c = LocalHangarColors.current
-    val platform = remember(url) { UrlExtractor.detectPlatform(url) }
+    val context = LocalContext.current
+    val rules = remember(context) {
+        (context.applicationContext as? HangarZeroApp)
+            ?.ytdlpPluginManager
+            ?.currentRules()
+            ?: YtdlpPluginManager.DEFAULT_RULES
+    }
+    val matchedPlatform = remember(url, rules) { rules.matchPlatform(url) }
+    val platformLabel = matchedPlatform?.name ?: UrlExtractor.detectPlatform(url).displayLabel
+    val isTwitter = matchedPlatform?.id == "twitter" ||
+        UrlExtractor.detectPlatform(url) == MediaPlatform.TWITTER_X
 
     var twitterMode by remember { mutableStateOf(TwitterOutputMode.AUTO) }
     var quality by remember { mutableStateOf(DownloadQuality.BEST) }
@@ -433,7 +445,7 @@ fun UrlOptionsContent(
                 fontWeight = FontWeight.SemiBold,
                 color = c.textPrimary,
             )
-            HzBadge(text = platform.displayLabel, tone = HzBadgeTone.ACCENT)
+            HzBadge(text = platformLabel, tone = HzBadgeTone.ACCENT)
         }
 
         Surface(
@@ -452,7 +464,7 @@ fun UrlOptionsContent(
             )
         }
 
-        if (platform == MediaPlatform.TWITTER_X) {
+        if (isTwitter) {
             Text(text = "输出模式（自动区分 /tweet_video/ 与普通视频）", fontSize = 12.sp, color = c.textSecondary)
             HzSegmentedControl(
                 options = TwitterOutputMode.entries.map { it to it.label },
@@ -528,10 +540,10 @@ fun UrlOptionsContent(
                 text = "开始保存",
                 modifier = Modifier.weight(0.65f),
                 onClick = {
-                    val title = when (platform) {
-                        MediaPlatform.TWITTER_X -> "X / Twitter 媒体保存"
-                        MediaPlatform.BILIBILI -> "Bilibili 视频下载"
-                        MediaPlatform.GENERIC -> "在线视频下载"
+                    val title = if (isTwitter) {
+                        "X / Twitter 媒体保存"
+                    } else {
+                        "$platformLabel 视频保存"
                     }
                     onSubmit(
                         TaskSpec.DownloadUrl(

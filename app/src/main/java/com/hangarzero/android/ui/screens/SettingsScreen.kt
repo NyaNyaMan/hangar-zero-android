@@ -66,6 +66,7 @@ fun SettingsScreen(
     var proxyNotice by remember { mutableStateOf<String?>(null) }
 
     var ytdlpVersion by remember { mutableStateOf("检测中...") }
+    var pluginVersion by remember { mutableStateOf<String?>(null) }
     var ytdlpBusy by remember { mutableStateOf(false) }
     var ytdlpNotice by remember { mutableStateOf<String?>(null) }
 
@@ -74,6 +75,7 @@ fun SettingsScreen(
 
     LaunchedEffect(Unit) {
         cacheBytes = engineManager.getTempCacheSizeBytes()
+        pluginVersion = engineManager.installedPluginVersion()
         ytdlpVersion = engineManager.getYtDlpVersion()
     }
 
@@ -210,7 +212,7 @@ fun SettingsScreen(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "对 B 站、抖音、小红书、微博等自动传 --proxy \"\" 与 --force-ipv4",
+                            text = "开启自定义代理时，对 B 站、抖音、小红书、微博等国内域名自动传 --proxy \"\" 走直连",
                             fontSize = 11.sp,
                             color = c.textMuted,
                         )
@@ -250,7 +252,7 @@ fun SettingsScreen(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "当前版本: $ytdlpVersion",
+                            text = "本体: $ytdlpVersion · 规则插件: ${pluginVersion?.let { "v$it" } ?: "内置默认"}",
                             style = MonoTabularStyle,
                             color = c.textMuted,
                         )
@@ -265,6 +267,7 @@ fun SettingsScreen(
                                 try {
                                     ytdlpNotice = engineManager.updateYtDlp()
                                     ytdlpVersion = engineManager.getYtDlpVersion()
+                                    pluginVersion = engineManager.installedPluginVersion()
                                 } catch (e: Exception) {
                                     ytdlpNotice = "更新失败: ${e.message ?: "请检查网络或代理"}"
                                 } finally {
