@@ -1,6 +1,7 @@
 package com.hangarzero.android
 
 import android.app.Application
+import com.hangarzero.android.core.AppUpdater
 import com.hangarzero.android.core.SettingsRepository
 import com.hangarzero.android.engine.EngineManager
 import com.hangarzero.android.service.TaskRepository
@@ -15,10 +16,14 @@ class HangarZeroApp : Application() {
     lateinit var taskRepository: TaskRepository
         private set
 
+    lateinit var appUpdater: AppUpdater
+        private set
+
     override fun onCreate() {
         super.onCreate()
         settingsRepository = SettingsRepository(this)
         engineManager = EngineManager(this)
         taskRepository = TaskRepository(engineManager)
+        appUpdater = AppUpdater(this)
     }
 }

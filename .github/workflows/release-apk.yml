@@ -1,0 +1,145 @@
+name: Release Signed Android APK
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Release tag name (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+        type: string
+      changelog:
+        description: "Release changelog text"
+        required: false
+        default: "首个正式版发布"
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
+      - name: Resolve release metadata
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag_name }}"
+            CHANGELOG="${{ inputs.changelog }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+            CHANGELOG="Release ${TAG}"
+          fi
+          VERSION_NAME="${TAG#v}"
+          VERSION_CODE=$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -n1 | sed -E 's/[^0-9]//g')
+          VERSION_CODE="${VERSION_CODE:-1}"
+          APK_NAME="hangar-zero-android-arm64-v${VERSION_NAME}.apk"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "changelog=${CHANGELOG}" >> "$GITHUB_OUTPUT"
+          echo "Prepared release: tag=${TAG} version_name=${VERSION_NAME} version_code=${VERSION_CODE}"
+
+      - name: Decode signing keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "::error::Missing secret ANDROID_KEYSTORE_BASE64"
+            exit 1
+          fi
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > /tmp/release-keystore.p12
+          ls -l /tmp/release-keystore.p12
+
+      - name: Run unit tests and assemble signed release APK
+        env:
+          ANDROID_KEYSTORE_PATH: /tmp/release-keystore.p12
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          HZ_VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          HZ_VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+        run: gradle testDebugUnitTest assembleRelease --no-daemon --stacktrace
+
+      - name: Compute SHA-256 and generate latest.json
+        run: |
+          mkdir -p dist
+          SRC_APK="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$SRC_APK" ]; then
+            echo "::error::Signed APK not found at $SRC_APK (verify signing secrets)"
+            exit 1
+          fi
+          APK_PATH="dist/${{ steps.meta.outputs.apk_name }}"
+          cp "$SRC_APK" "$APK_PATH"
+          SHA256=$(sha256sum "$APK_PATH" | awk '{print $1}')
+          APK_URL="https://github.com/${{ github.repository }}/releases/download/${{ steps.meta.outputs.tag }}/${{ steps.meta.outputs.apk_name }}"
+
+          python3 - <<EOF
+          import json
+          manifest = {
+              "version_name": "${{ steps.meta.outputs.version_name }}",
+              "version_code": int("${{ steps.meta.outputs.version_code }}"),
+              "changelog": """${{ steps.meta.outputs.changelog }}""",
+              "sha256": "${SHA256}",
+              "apk_url": "${APK_URL}",
+          }
+          with open("dist/latest.json", "w", encoding="utf-8") as f:
+              json.dump(manifest, f, ensure_ascii=False, indent=2)
+              f.write("\n")
+          EOF
+          cat dist/latest.json
+
+      - name: Commit release/latest.json to main
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin main
+          git checkout -B main origin/main
+          mkdir -p release
+          cp dist/latest.json release/latest.json
+          git add release/latest.json
+          if git diff --staged --quiet; then
+            echo "release/latest.json unchanged."
+          else
+            git commit -m "chore(release): update latest.json for ${{ steps.meta.outputs.tag }} [skip ci]"
+            git push origin main
+          fi
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          APK_PATH="dist/${{ steps.meta.outputs.apk_name }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_PATH" dist/latest.json --clobber
+          else
+            gh release create "$TAG" "$APK_PATH" dist/latest.json \
+              --title "Hangar Zero Android ${TAG}" \
+              --notes "${{ steps.meta.outputs.changelog }}"
+          fi
+
+      - name: Cleanup temporary keystore
+        if: always()
+        run: rm -f /tmp/release-keystore.p12

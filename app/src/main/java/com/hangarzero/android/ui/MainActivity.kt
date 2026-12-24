@@ -8,13 +8,19 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Settings
@@ -23,28 +29,41 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hangarzero.android.HangarZeroApp
 import com.hangarzero.android.core.AppSettings
+import com.hangarzero.android.core.MediaStoreSaver
+import com.hangarzero.android.core.UpdateUiState
+import com.hangarzero.android.ui.components.HzBadge
+import com.hangarzero.android.ui.components.HzBadgeTone
+import com.hangarzero.android.ui.components.HzOutlineButton
+import com.hangarzero.android.ui.components.HzPrimaryButton
 import com.hangarzero.android.ui.screens.SettingsScreen
 import com.hangarzero.android.ui.screens.TasksScreen
 import com.hangarzero.android.ui.screens.WorkbenchScreen
 import com.hangarzero.android.ui.theme.HangarZeroTheme
 import com.hangarzero.android.ui.theme.LocalHangarColors
+import com.hangarzero.android.ui.theme.MonoTabularStyle
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private var activeTab by mutableIntStateOf(0)
@@ -65,7 +84,13 @@ class MainActivity : ComponentActivity() {
                 initialValue = AppSettings(),
             )
             val tasks by hzApp.taskRepository.tasks.collectAsStateWithLifecycle()
+            val updateState by hzApp.appUpdater.state.collectAsStateWithLifecycle()
             val activeCount = tasks.count { !it.status.isTerminal }
+            val scope = rememberCoroutineScope()
+
+            LaunchedEffect(Unit) {
+                hzApp.appUpdater.checkForUpdates(silent = true)
+            }
 
             HangarZeroTheme(themeMode = settings.themeMode) {
                 val c = LocalHangarColors.current
@@ -177,7 +202,154 @@ class MainActivity : ComponentActivity() {
                                 settings = settings,
                                 settingsRepository = hzApp.settingsRepository,
                                 engineManager = hzApp.engineManager,
+                                appUpdater = hzApp.appUpdater,
                             )
+                        }
+                    }
+                }
+
+                // Minimalist update dialog triggered by silent check or manual update action
+                val showUpdateDialog = when (val st = updateState) {
+                    is UpdateUiState.Available -> !st.dismissedDialog
+                    is UpdateUiState.Downloading -> !st.dismissedDialog
+                    is UpdateUiState.ReadyToInstall -> !st.dismissedDialog
+                    else -> false
+                }
+                if (showUpdateDialog) {
+                    Dialog(onDismissRequest = { hzApp.appUpdater.dismissDialog() }) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(8.dp),
+                            color = c.bgSurface,
+                            border = BorderStroke(1.dp, c.borderSubtle),
+                            tonalElevation = 0.dp,
+                            shadowElevation = 0.dp,
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                when (val st = updateState) {
+                                    is UpdateUiState.Available -> {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Text(
+                                                text = "发现新版本",
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = c.textPrimary,
+                                            )
+                                            HzBadge(
+                                                text = "v${st.manifest.versionName}",
+                                                tone = HzBadgeTone.ACCENT,
+                                            )
+                                        }
+                                        if (st.manifest.changelog.isNotBlank()) {
+                                            Text(
+                                                text = st.manifest.changelog,
+                                                fontSize = 12.sp,
+                                                color = c.textSecondary,
+                                            )
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            HzOutlineButton(
+                                                text = "稍后",
+                                                modifier = Modifier.weight(0.4f).height(40.dp),
+                                                onClick = { hzApp.appUpdater.dismissDialog() },
+                                            )
+                                            HzPrimaryButton(
+                                                text = "立即更新",
+                                                modifier = Modifier.weight(0.6f).height(40.dp),
+                                                onClick = {
+                                                    scope.launch {
+                                                        hzApp.appUpdater.downloadUpdate(
+                                                            st.manifest,
+                                                            st.prefixes,
+                                                        )
+                                                    }
+                                                },
+                                            )
+                                        }
+                                    }
+
+                                    is UpdateUiState.Downloading -> {
+                                        Text(
+                                            text = "正在下载 v${st.manifest.versionName}",
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = c.textPrimary,
+                                        )
+                                        LinearProgressIndicator(
+                                            progress = { (st.progress / 100f).coerceIn(0f, 1f) },
+                                            modifier = Modifier.fillMaxWidth().height(3.dp),
+                                            color = c.accent,
+                                            trackColor = c.bgSubtle,
+                                        )
+                                        Text(
+                                            text = if (st.totalBytes > 0) {
+                                                "${String.format("%.1f%%", st.progress)} · ${MediaStoreSaver.formatBytes(st.downloadedBytes)} / ${MediaStoreSaver.formatBytes(st.totalBytes)}"
+                                            } else {
+                                                "已下载 ${MediaStoreSaver.formatBytes(st.downloadedBytes)}"
+                                            },
+                                            style = MonoTabularStyle,
+                                            color = c.textSecondary,
+                                        )
+                                        Text(
+                                            text = "当前节点: ${st.activeSource}",
+                                            style = MonoTabularStyle,
+                                            color = c.textMuted,
+                                        )
+                                        HzOutlineButton(
+                                            text = "后台继续",
+                                            modifier = Modifier.fillMaxWidth().height(38.dp),
+                                            onClick = { hzApp.appUpdater.dismissDialog() },
+                                        )
+                                    }
+
+                                    is UpdateUiState.ReadyToInstall -> {
+                                        Text(
+                                            text = "更新包已校验完成",
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = c.textPrimary,
+                                        )
+                                        Text(
+                                            text = if (st.needsInstallPermission) {
+                                                "请在系统设置中允许 Hangar Zero「安装未知应用」，返回后点击立即安装。"
+                                            } else {
+                                                "v${st.manifest.versionName} 已通过 SHA-256 完整性校验，可直接覆盖安装。"
+                                            },
+                                            fontSize = 12.sp,
+                                            color = c.textSecondary,
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            HzOutlineButton(
+                                                text = "稍后",
+                                                modifier = Modifier.weight(0.4f).height(40.dp),
+                                                onClick = { hzApp.appUpdater.dismissDialog() },
+                                            )
+                                            HzPrimaryButton(
+                                                text = "立即安装",
+                                                modifier = Modifier.weight(0.6f).height(40.dp),
+                                                onClick = {
+                                                    hzApp.appUpdater.launchApkInstall(
+                                                        this@MainActivity,
+                                                        st.apkFilePath,
+                                                    )
+                                                },
+                                            )
+                                        }
+                                    }
+
+                                    else -> Unit
+                                }
+                            }
                         }
                     }
                 }

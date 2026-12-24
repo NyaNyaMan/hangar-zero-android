@@ -8,21 +8,49 @@ android {
     namespace = "com.hangarzero.android"
     compileSdk = 35
 
+    val envVersionName = System.getenv("HZ_VERSION_NAME")?.trim()?.takeIf { it.isNotEmpty() }
+    val envVersionCode = System.getenv("HZ_VERSION_CODE")?.trim()?.toIntOrNull()
+
     defaultConfig {
         applicationId = "com.hangarzero.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = envVersionCode ?: 1
+        versionName = envVersionName ?: "0.1.0"
 
         ndk {
             abiFilters += "arm64-v8a"
         }
     }
 
+    val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")?.trim().orEmpty()
+    val storePasswordEnv = System.getenv("ANDROID_STORE_PASSWORD").orEmpty()
+    val keyAliasEnv = System.getenv("ANDROID_KEY_ALIAS")?.trim().orEmpty()
+    val keyPasswordEnv = System.getenv("ANDROID_KEY_PASSWORD").orEmpty()
+    val hasReleaseSigning = keystorePath.isNotEmpty() &&
+        file(keystorePath).isFile &&
+        storePasswordEnv.isNotEmpty() &&
+        keyAliasEnv.isNotEmpty() &&
+        keyPasswordEnv.isNotEmpty()
+
+    if (hasReleaseSigning) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = storePasswordEnv
+                keyAlias = keyAliasEnv
+                keyPassword = keyPasswordEnv
+            }
+        }
+    }
+
     buildTypes {
         release {
+            // Keep R8 off for initial release stability (youtubedl-android / Jackson reflection).
             isMinifyEnabled = false
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",

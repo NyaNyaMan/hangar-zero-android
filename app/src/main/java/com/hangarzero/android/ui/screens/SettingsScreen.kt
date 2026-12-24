@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
@@ -26,15 +27,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hangarzero.android.BuildConfig
 import com.hangarzero.android.core.AppSettings
+import com.hangarzero.android.core.AppUpdater
 import com.hangarzero.android.core.MediaStoreSaver
 import com.hangarzero.android.core.ProxyMode
 import com.hangarzero.android.core.SettingsRepository
 import com.hangarzero.android.core.ThemeMode
+import com.hangarzero.android.core.UpdateUiState
 import com.hangarzero.android.engine.EngineManager
 import com.hangarzero.android.ui.components.HzCard
 import com.hangarzero.android.ui.components.HzOutlineButton
@@ -49,9 +54,12 @@ fun SettingsScreen(
     settings: AppSettings,
     settingsRepository: SettingsRepository,
     engineManager: EngineManager,
+    appUpdater: AppUpdater,
 ) {
     val c = LocalHangarColors.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val updateState by appUpdater.state.collectAsStateWithLifecycle()
 
     var proxyMode by remember(settings.proxyMode) { mutableStateOf(settings.proxyMode) }
     var proxyUrl by remember(settings.proxyUrl) { mutableStateOf(settings.proxyUrl) }
@@ -311,6 +319,114 @@ fun SettingsScreen(
                 if (cacheNotice != null) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(text = cacheNotice.orEmpty(), fontSize = 11.sp, color = c.success)
+                }
+            }
+        }
+
+        // App update card
+        item {
+            HzCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "应用更新（免代理多源）",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = c.textPrimary,
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "当前版本: v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})",
+                            style = MonoTabularStyle,
+                            color = c.textMuted,
+                        )
+                    }
+                    val busy = updateState is UpdateUiState.Checking || updateState is UpdateUiState.Downloading
+                    HzOutlineButton(
+                        text = if (updateState is UpdateUiState.Checking) "检查中..." else "检查应用更新",
+                        enabled = !busy,
+                        onClick = { scope.launch { appUpdater.checkForUpdates(silent = false) } },
+                    )
+                }
+
+                when (val st = updateState) {
+                    is UpdateUiState.UpToDate -> {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "当前已是最新版本 (v${st.currentVersion})",
+                            fontSize = 11.sp,
+                            color = c.success,
+                        )
+                    }
+
+                    is UpdateUiState.Available -> {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "发现新版本 v${st.manifest.versionName}${if (st.manifest.changelog.isNotBlank()) "：${st.manifest.changelog}" else ""}",
+                            fontSize = 11.sp,
+                            color = c.accent,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        HzPrimaryButton(
+                            text = "立即更新 v${st.manifest.versionName}",
+                            modifier = Modifier.fillMaxWidth().height(38.dp),
+                            onClick = {
+                                scope.launch {
+                                    appUpdater.downloadUpdate(st.manifest, st.prefixes)
+                                }
+                            },
+                        )
+                    }
+
+                    is UpdateUiState.Downloading -> {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        LinearProgressIndicator(
+                            progress = { (st.progress / 100f).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth().height(3.dp),
+                            color = c.accent,
+                            trackColor = c.bgSubtle,
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = if (st.totalBytes > 0) {
+                                "${String.format("%.1f%%", st.progress)} · ${MediaStoreSaver.formatBytes(st.downloadedBytes)} / ${MediaStoreSaver.formatBytes(st.totalBytes)} (${st.activeSource})"
+                            } else {
+                                "已下载 ${MediaStoreSaver.formatBytes(st.downloadedBytes)} (${st.activeSource})"
+                            },
+                            style = MonoTabularStyle,
+                            color = c.textSecondary,
+                        )
+                    }
+
+                    is UpdateUiState.ReadyToInstall -> {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = if (st.needsInstallPermission) {
+                                "请先授予「安装未知应用」权限，然后点击立即安装。"
+                            } else {
+                                "v${st.manifest.versionName} 下载并校验完成，可覆盖安装。"
+                            },
+                            fontSize = 11.sp,
+                            color = c.success,
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        HzPrimaryButton(
+                            text = "立即安装",
+                            modifier = Modifier.fillMaxWidth().height(38.dp),
+                            onClick = { appUpdater.launchApkInstall(context, st.apkFilePath) },
+                        )
+                    }
+
+                    is UpdateUiState.Error -> {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(text = st.message, fontSize = 11.sp, color = c.danger)
+                    }
+
+                    else -> Unit
                 }
             }
         }
