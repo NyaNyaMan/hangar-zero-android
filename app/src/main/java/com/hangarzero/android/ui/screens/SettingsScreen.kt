@@ -8,10 +8,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -182,6 +185,41 @@ fun SettingsScreen(
                                 proxyNotice = "已保存"
                             }
                         },
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "国内平台自动绕过自定义代理",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = c.textPrimary,
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "对 B 站、抖音、小红书、微博等自动传 --proxy \"\" 与 --force-ipv4",
+                            fontSize = 11.sp,
+                            color = c.textMuted,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Switch(
+                        checked = settings.bypassProxyForDomestic,
+                        onCheckedChange = { enabled ->
+                            scope.launch { settingsRepository.setBypassProxyForDomestic(enabled) }
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = c.accentOn,
+                            checkedTrackColor = c.accent,
+                            uncheckedThumbColor = c.textMuted,
+                            uncheckedTrackColor = c.bgSubtle,
+                            uncheckedBorderColor = c.borderSubtle,
+                        ),
                     )
                 }
             }

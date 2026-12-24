@@ -64,6 +64,32 @@ object UrlExtractor {
         }
     }
 
+    private val DOMESTIC_DOMAINS = setOf(
+        "bilibili.com",
+        "b23.tv",
+        "bilivideo.com",
+        "acgvideo.com",
+        "douyin.com",
+        "iesdouyin.com",
+        "xiaohongshu.com",
+        "xhslink.com",
+        "weibo.com",
+        "weibo.cn",
+        "kuaishou.com",
+        "iqiyi.com",
+        "youku.com",
+        "qq.com",
+        "ixigua.com",
+        "mgtv.com",
+        "acfun.cn",
+    )
+
+    fun isDomesticPlatform(url: String): Boolean {
+        val host = extractHost(url).lowercase()
+        if (host.isEmpty()) return false
+        return DOMESTIC_DOMAINS.any { domain -> host == domain || host.endsWith(".$domain") }
+    }
+
     private fun extractHost(url: String): String {
         val schemeEnd = url.indexOf("://")
         if (schemeEnd < 0) return ""

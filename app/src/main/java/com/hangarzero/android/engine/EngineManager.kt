@@ -13,6 +13,7 @@ import com.hangarzero.android.service.TaskSpec
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -20,6 +21,12 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+
+data class EffectiveNetworkOptions(
+    val proxyOption: String?,
+    val forceIpv4: Boolean,
+    val description: String,
+)
 
 class EngineManager(private val context: Context) {
     private val initMutex = Mutex()
@@ -96,16 +103,28 @@ class EngineManager(private val context: Context) {
         }
 
         val platform = UrlExtractor.detectPlatform(cleanUrl)
-        val proxyUrl = settings.activeProxyUrl
-        onLog("info", "识别平台: ${platform.displayLabel} | 代理: ${proxyUrl ?: "直连"}")
+        val netOpts = resolveNetworkOptions(cleanUrl, settings)
+        onLog("info", "识别平台: ${platform.displayLabel} | ${netOpts.description}")
 
         val workDir = File(cacheRoot, taskId).apply { mkdirs() }
         try {
             if (platform == MediaPlatform.TWITTER_X) {
-                executeTwitterFlow(taskId, cleanUrl, spec, proxyUrl, workDir, onProgress, onLog)
+                executeTwitterFlow(taskId, cleanUrl, spec, netOpts, workDir, onProgress, onLog)
             } else {
-                executeGenericFlow(taskId, cleanUrl, spec, proxyUrl, workDir, onProgress, onLog)
+                executeGenericFlow(taskId, cleanUrl, spec, netOpts, workDir, onProgress, onLog)
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: YoutubeDL.CanceledException) {
+            throw e
+        } catch (e: Exception) {
+            val rawMsg = e.message.orEmpty()
+            val friendly = friendlyRiskControlMessage(rawMsg)
+            if (friendly != null) {
+                onLog("err", "[yt-dlp 原始错误] $rawMsg")
+                throw IOException(friendly, e)
+            }
+            throw e
         } finally {
             workDir.deleteRecursively()
         }
@@ -115,7 +134,7 @@ class EngineManager(private val context: Context) {
         taskId: String,
         url: String,
         spec: TaskSpec.DownloadUrl,
-        proxyUrl: String?,
+        netOpts: EffectiveNetworkOptions,
         workDir: File,
         onProgress: (Float, String, String) -> Unit,
         onLog: (String, String) -> Unit,
@@ -125,7 +144,7 @@ class EngineManager(private val context: Context) {
             addOption("-J")
             addOption("--no-download")
             addOption("--encoding", "utf-8")
-            if (proxyUrl != null) addOption("--proxy", proxyUrl)
+            applyNetworkOptions(this, netOpts)
         }
         val probeResp = YoutubeDL.getInstance().execute(probeReq, "${taskId}_probe") { _, _, _ -> }
         val entries = TwitterDetector.parseMetadataJson(probeResp.out)
@@ -149,7 +168,7 @@ class EngineManager(private val context: Context) {
                 addOption("--newline")
                 addOption("--no-mtime")
                 addOption("--encoding", "utf-8")
-                if (proxyUrl != null) addOption("--proxy", proxyUrl)
+                applyNetworkOptions(this, netOpts)
                 if (total > 1) addOption("--playlist-items", entry.index.toString())
                 addOption("-f", "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b")
                 addOption("--merge-output-format", "mp4")
@@ -208,7 +227,7 @@ class EngineManager(private val context: Context) {
         taskId: String,
         url: String,
         spec: TaskSpec.DownloadUrl,
-        proxyUrl: String?,
+        netOpts: EffectiveNetworkOptions,
         workDir: File,
         onProgress: (Float, String, String) -> Unit,
         onLog: (String, String) -> Unit,
@@ -219,7 +238,7 @@ class EngineManager(private val context: Context) {
             addOption("--no-mtime")
             addOption("--no-playlist")
             addOption("--encoding", "utf-8")
-            if (proxyUrl != null) addOption("--proxy", proxyUrl)
+            applyNetworkOptions(this, netOpts)
 
             when (spec.quality) {
                 DownloadQuality.BEST -> {
@@ -354,8 +373,55 @@ class EngineManager(private val context: Context) {
         }.getOrNull()
     }
 
+    private fun applyNetworkOptions(req: YoutubeDLRequest, opts: EffectiveNetworkOptions) {
+        if (opts.proxyOption != null) {
+            req.addOption("--proxy", opts.proxyOption)
+        }
+        if (opts.forceIpv4) {
+            req.addOption("--force-ipv4")
+        }
+    }
+
     private fun isTempFragment(file: File): Boolean {
         val lower = file.name.lowercase()
         return lower.endsWith(".part") || lower.contains(".part-") || lower.endsWith(".ytdl")
+    }
+
+    companion object {
+        const val RISK_CONTROL_MESSAGE =
+            "触发平台风控（常见于代理把 b23.tv / bilibili.com 路由到了海外节点），请检查代理规则直连设置或稍后重试"
+
+        fun resolveNetworkOptions(url: String, settings: AppSettings): EffectiveNetworkOptions {
+            val isDomestic = UrlExtractor.isDomesticPlatform(url)
+            val customProxy = settings.activeProxyUrl
+            return when {
+                isDomestic && settings.bypassProxyForDomestic -> EffectiveNetworkOptions(
+                    proxyOption = "",
+                    forceIpv4 = true,
+                    description = "国内平台直连（--proxy \"\" + --force-ipv4）",
+                )
+
+                isDomestic -> EffectiveNetworkOptions(
+                    proxyOption = customProxy,
+                    forceIpv4 = true,
+                    description = "国内平台（代理: ${customProxy ?: "直连"} + --force-ipv4）",
+                )
+
+                else -> EffectiveNetworkOptions(
+                    proxyOption = customProxy,
+                    forceIpv4 = false,
+                    description = "代理: ${customProxy ?: "直连"}",
+                )
+            }
+        }
+
+        fun friendlyRiskControlMessage(rawError: String): String? {
+            val lower = rawError.lowercase()
+            val hit = lower.contains("http error 412") ||
+                lower.contains("412 precondition") ||
+                lower.contains("http error 403") ||
+                lower.contains("403 forbidden")
+            return if (hit) RISK_CONTROL_MESSAGE else null
+        }
     }
 }

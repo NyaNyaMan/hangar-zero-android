@@ -3,6 +3,7 @@ package com.hangarzero.android.core
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -37,6 +38,7 @@ data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val proxyMode: ProxyMode = ProxyMode.DIRECT,
     val proxyUrl: String = "",
+    val bypassProxyForDomestic: Boolean = true,
 ) {
     val activeProxyUrl: String?
         get() = if (proxyMode == ProxyMode.CUSTOM) proxyUrl.trim().takeIf { it.isNotEmpty() } else null
@@ -47,6 +49,7 @@ class SettingsRepository(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val PROXY_MODE = stringPreferencesKey("proxy_mode")
         val PROXY_URL = stringPreferencesKey("proxy_url")
+        val BYPASS_DOMESTIC_PROXY = booleanPreferencesKey("bypass_domestic_proxy")
     }
 
     val settingsFlow: Flow<AppSettings> = context.hangarDataStore.data.map { prefs ->
@@ -54,6 +57,7 @@ class SettingsRepository(private val context: Context) {
             themeMode = ThemeMode.fromKey(prefs[Keys.THEME_MODE]),
             proxyMode = ProxyMode.fromKey(prefs[Keys.PROXY_MODE]),
             proxyUrl = prefs[Keys.PROXY_URL].orEmpty(),
+            bypassProxyForDomestic = prefs[Keys.BYPASS_DOMESTIC_PROXY] ?: true,
         )
     }
 
@@ -68,5 +72,9 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.PROXY_MODE] = mode.key
             prefs[Keys.PROXY_URL] = url.trim()
         }
+    }
+
+    suspend fun setBypassProxyForDomestic(enabled: Boolean) {
+        context.hangarDataStore.edit { it[Keys.BYPASS_DOMESTIC_PROXY] = enabled }
     }
 }
