@@ -1,0 +1,24 @@
+package com.hangarzero.android
+
+import android.app.Application
+import com.hangarzero.android.core.SettingsRepository
+import com.hangarzero.android.engine.EngineManager
+import com.hangarzero.android.service.TaskRepository
+
+class HangarZeroApp : Application() {
+    lateinit var settingsRepository: SettingsRepository
+        private set
+
+    lateinit var engineManager: EngineManager
+        private set
+
+    lateinit var taskRepository: TaskRepository
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        settingsRepository = SettingsRepository(this)
+        engineManager = EngineManager(this)
+        taskRepository = TaskRepository(engineManager)
+    }
+}

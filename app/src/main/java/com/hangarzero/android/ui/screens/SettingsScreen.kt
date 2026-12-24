@@ -1,0 +1,288 @@
+package com.hangarzero.android.ui.screens
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.hangarzero.android.BuildConfig
+import com.hangarzero.android.core.AppSettings
+import com.hangarzero.android.core.MediaStoreSaver
+import com.hangarzero.android.core.ProxyMode
+import com.hangarzero.android.core.SettingsRepository
+import com.hangarzero.android.core.ThemeMode
+import com.hangarzero.android.engine.EngineManager
+import com.hangarzero.android.ui.components.HzCard
+import com.hangarzero.android.ui.components.HzOutlineButton
+import com.hangarzero.android.ui.components.HzPrimaryButton
+import com.hangarzero.android.ui.components.HzSegmentedControl
+import com.hangarzero.android.ui.theme.LocalHangarColors
+import com.hangarzero.android.ui.theme.MonoTabularStyle
+import kotlinx.coroutines.launch
+
+@Composable
+fun SettingsScreen(
+    settings: AppSettings,
+    settingsRepository: SettingsRepository,
+    engineManager: EngineManager,
+) {
+    val c = LocalHangarColors.current
+    val scope = rememberCoroutineScope()
+
+    var proxyMode by remember(settings.proxyMode) { mutableStateOf(settings.proxyMode) }
+    var proxyUrl by remember(settings.proxyUrl) { mutableStateOf(settings.proxyUrl) }
+    var proxyNotice by remember { mutableStateOf<String?>(null) }
+
+    var ytdlpVersion by remember { mutableStateOf("检测中...") }
+    var ytdlpBusy by remember { mutableStateOf(false) }
+    var ytdlpNotice by remember { mutableStateOf<String?>(null) }
+
+    var cacheBytes by remember { mutableLongStateOf(0L) }
+    var cacheNotice by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        cacheBytes = engineManager.getTempCacheSizeBytes()
+        ytdlpVersion = engineManager.getYtDlpVersion()
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Column {
+                Text(
+                    text = "设置",
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = c.textPrimary,
+                )
+                Text(
+                    text = "外观主题、代理透传、引擎更新与缓存管理",
+                    fontSize = 12.sp,
+                    color = c.textSecondary,
+                )
+            }
+        }
+
+        // Theme
+        item {
+            HzCard {
+                Text(
+                    text = "外观主题",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = c.textPrimary,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "浅灰 #F8F8F7 / 炭灰 #141415 双主题",
+                    style = MonoTabularStyle,
+                    color = c.textMuted,
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                HzSegmentedControl(
+                    options = ThemeMode.entries.map { it to it.label },
+                    selected = settings.themeMode,
+                    onSelect = { mode -> scope.launch { settingsRepository.setThemeMode(mode) } },
+                )
+            }
+        }
+
+        // Proxy
+        item {
+            HzCard {
+                Text(
+                    text = "网络代理",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = c.textPrimary,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "抓取 X / Twitter 或海外站点时自动透传给 yt-dlp --proxy",
+                    fontSize = 11.sp,
+                    color = c.textSecondary,
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                HzSegmentedControl(
+                    options = ProxyMode.entries.map { it to it.label },
+                    selected = proxyMode,
+                    onSelect = {
+                        proxyMode = it
+                        proxyNotice = null
+                    },
+                )
+                if (proxyMode == ProxyMode.CUSTOM) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = proxyUrl,
+                        onValueChange = {
+                            proxyUrl = it
+                            proxyNotice = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        placeholder = {
+                            Text(
+                                text = "http://127.0.0.1:7890 或 socks5://127.0.0.1:7891",
+                                style = MonoTabularStyle,
+                                color = c.textMuted,
+                            )
+                        },
+                        shape = RoundedCornerShape(6.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = c.accent,
+                            unfocusedBorderColor = c.borderSubtle,
+                            focusedContainerColor = c.bgSubtle,
+                            unfocusedContainerColor = c.bgSubtle,
+                            focusedTextColor = c.textPrimary,
+                            unfocusedTextColor = c.textPrimary,
+                        ),
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = proxyNotice.orEmpty(),
+                        fontSize = 11.sp,
+                        color = c.success,
+                    )
+                    HzPrimaryButton(
+                        text = "保存代理配置",
+                        onClick = {
+                            scope.launch {
+                                settingsRepository.saveProxy(proxyMode, proxyUrl)
+                                proxyNotice = "已保存"
+                            }
+                        },
+                    )
+                }
+            }
+        }
+
+        // yt-dlp update
+        item {
+            HzCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "yt-dlp 引擎",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = c.textPrimary,
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "当前版本: $ytdlpVersion",
+                            style = MonoTabularStyle,
+                            color = c.textMuted,
+                        )
+                    }
+                    HzOutlineButton(
+                        text = if (ytdlpBusy) "更新中..." else "更新 yt-dlp",
+                        enabled = !ytdlpBusy,
+                        onClick = {
+                            scope.launch {
+                                ytdlpBusy = true
+                                ytdlpNotice = null
+                                try {
+                                    ytdlpNotice = engineManager.updateYtDlp()
+                                    ytdlpVersion = engineManager.getYtDlpVersion()
+                                } catch (e: Exception) {
+                                    ytdlpNotice = "更新失败: ${e.message ?: "请检查网络或代理"}"
+                                } finally {
+                                    ytdlpBusy = false
+                                }
+                            }
+                        },
+                    )
+                }
+                if (ytdlpNotice != null) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = ytdlpNotice.orEmpty(),
+                        fontSize = 11.sp,
+                        color = if (ytdlpNotice?.startsWith("更新失败") == true) c.danger else c.success,
+                    )
+                }
+            }
+        }
+
+        // Cache cleanup
+        item {
+            HzCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "临时缓存",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = c.textPrimary,
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "当前占用: ${MediaStoreSaver.formatBytes(cacheBytes)}",
+                            style = MonoTabularStyle,
+                            color = c.textMuted,
+                        )
+                    }
+                    HzOutlineButton(
+                        text = "清理缓存",
+                        onClick = {
+                            val freed = engineManager.clearTempCache()
+                            cacheBytes = engineManager.getTempCacheSizeBytes()
+                            cacheNotice = "已释放 ${MediaStoreSaver.formatBytes(freed)}"
+                        },
+                    )
+                }
+                if (cacheNotice != null) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(text = cacheNotice.orEmpty(), fontSize = 11.sp, color = c.success)
+                }
+            }
+        }
+
+        item {
+            Text(
+                text = "Hangar Zero Android v${BuildConfig.VERSION_NAME} · arm64-v8a",
+                style = MonoTabularStyle,
+                color = c.textMuted,
+            )
+        }
+    }
+}

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path name="hz_cache" path="." />
+    <files-path name="hz_files" path="." />
+    <external-path name="hz_external" path="." />
+</paths>
