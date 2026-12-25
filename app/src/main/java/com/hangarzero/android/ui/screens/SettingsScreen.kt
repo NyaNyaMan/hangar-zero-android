@@ -527,9 +527,7 @@ fun SettingsScreen(
                             text = "立即更新 v${st.manifest.versionName}",
                             modifier = Modifier.fillMaxWidth().height(38.dp),
                             onClick = {
-                                scope.launch {
-                                    appUpdater.downloadUpdate(st.manifest, st.prefixes)
-                                }
+                                appUpdater.startBackgroundDownload(st.manifest, st.prefixes)
                             },
                         )
                     }
@@ -552,6 +550,23 @@ fun SettingsScreen(
                             style = MonoTabularStyle,
                             color = c.textSecondary,
                         )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            HzOutlineButton(
+                                text = "查看弹窗",
+                                modifier = Modifier.weight(1f),
+                                onClick = { appUpdater.showUpdateDialog() },
+                            )
+                            HzOutlineButton(
+                                text = "取消",
+                                modifier = Modifier.weight(1f),
+                                contentColor = c.danger,
+                                onClick = { appUpdater.cancelDownload() },
+                            )
+                        }
                     }
 
                     is UpdateUiState.ReadyToInstall -> {

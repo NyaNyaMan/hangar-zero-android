@@ -3,5 +3,7 @@
     <string name="share_sheet_label">Hangar Zero</string>
     <string name="notif_channel_tasks">后台任务进度</string>
     <string name="notif_channel_tasks_desc">显示下载与转码任务的实时进度</string>
+    <string name="notif_channel_updates">应用更新下载</string>
+    <string name="notif_channel_updates_desc">显示安装包后台下载进度与就绪提醒</string>
     <string name="notif_action_cancel">取消</string>
 </resources>

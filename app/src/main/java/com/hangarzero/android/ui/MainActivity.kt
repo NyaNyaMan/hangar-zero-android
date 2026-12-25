@@ -39,7 +39,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -51,6 +50,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hangarzero.android.HangarZeroApp
 import com.hangarzero.android.core.AppSettings
+import com.hangarzero.android.core.AppUpdater
 import com.hangarzero.android.core.MediaStoreSaver
 import com.hangarzero.android.core.UpdateUiState
 import com.hangarzero.android.ui.components.HzBadge
@@ -63,7 +63,6 @@ import com.hangarzero.android.ui.screens.WorkbenchScreen
 import com.hangarzero.android.ui.theme.HangarZeroTheme
 import com.hangarzero.android.ui.theme.LocalHangarColors
 import com.hangarzero.android.ui.theme.MonoTabularStyle
-import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private var activeTab by mutableIntStateOf(0)
@@ -78,6 +77,7 @@ class MainActivity : ComponentActivity() {
         requestNotificationPermissionIfNeeded()
 
         val hzApp = application as HangarZeroApp
+        handleUpdateIntent(intent, hzApp)
 
         setContent {
             val settings by hzApp.settingsRepository.settingsFlow.collectAsStateWithLifecycle(
@@ -85,8 +85,8 @@ class MainActivity : ComponentActivity() {
             )
             val tasks by hzApp.taskRepository.tasks.collectAsStateWithLifecycle()
             val updateState by hzApp.appUpdater.state.collectAsStateWithLifecycle()
+            val dismissedToBackground by hzApp.appUpdater.dismissedToBackground.collectAsStateWithLifecycle()
             val activeCount = tasks.count { !it.status.isTerminal }
-            val scope = rememberCoroutineScope()
 
             LaunchedEffect(Unit) {
                 hzApp.appUpdater.checkForUpdates(silent = true)
@@ -208,15 +208,13 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Minimalist update dialog triggered by silent check or manual update action
-                val showUpdateDialog = when (val st = updateState) {
-                    is UpdateUiState.Available -> !st.dismissedDialog
-                    is UpdateUiState.Downloading -> !st.dismissedDialog
-                    is UpdateUiState.ReadyToInstall -> !st.dismissedDialog
-                    else -> false
-                }
+                // Minimalist update dialog decoupled from progress emissions via dismissedToBackground.
+                val showUpdateDialog = AppUpdater.shouldShowUpdateDialog(
+                    state = updateState,
+                    dismissedToBackground = dismissedToBackground,
+                )
                 if (showUpdateDialog) {
-                    Dialog(onDismissRequest = { hzApp.appUpdater.dismissDialog() }) {
+                    Dialog(onDismissRequest = { hzApp.appUpdater.dismissToBackground() }) {
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(8.dp),
@@ -257,18 +255,16 @@ class MainActivity : ComponentActivity() {
                                             HzOutlineButton(
                                                 text = "稍后",
                                                 modifier = Modifier.weight(0.4f).height(40.dp),
-                                                onClick = { hzApp.appUpdater.dismissDialog() },
+                                                onClick = { hzApp.appUpdater.dismissToBackground() },
                                             )
                                             HzPrimaryButton(
                                                 text = "立即更新",
                                                 modifier = Modifier.weight(0.6f).height(40.dp),
                                                 onClick = {
-                                                    scope.launch {
-                                                        hzApp.appUpdater.downloadUpdate(
-                                                            st.manifest,
-                                                            st.prefixes,
-                                                        )
-                                                    }
+                                                    hzApp.appUpdater.startBackgroundDownload(
+                                                        st.manifest,
+                                                        st.prefixes,
+                                                    )
                                                 },
                                             )
                                         }
@@ -301,11 +297,22 @@ class MainActivity : ComponentActivity() {
                                             style = MonoTabularStyle,
                                             color = c.textMuted,
                                         )
-                                        HzOutlineButton(
-                                            text = "后台继续",
-                                            modifier = Modifier.fillMaxWidth().height(38.dp),
-                                            onClick = { hzApp.appUpdater.dismissDialog() },
-                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            HzOutlineButton(
+                                                text = "取消",
+                                                modifier = Modifier.weight(0.38f).height(38.dp),
+                                                contentColor = c.danger,
+                                                onClick = { hzApp.appUpdater.cancelDownload() },
+                                            )
+                                            HzOutlineButton(
+                                                text = "后台继续",
+                                                modifier = Modifier.weight(0.62f).height(38.dp),
+                                                onClick = { hzApp.appUpdater.dismissToBackground() },
+                                            )
+                                        }
                                     }
 
                                     is UpdateUiState.ReadyToInstall -> {
@@ -332,7 +339,7 @@ class MainActivity : ComponentActivity() {
                                             HzOutlineButton(
                                                 text = "稍后",
                                                 modifier = Modifier.weight(0.4f).height(40.dp),
-                                                onClick = { hzApp.appUpdater.dismissDialog() },
+                                                onClick = { hzApp.appUpdater.dismissToBackground() },
                                             )
                                             HzPrimaryButton(
                                                 text = "立即安装",
@@ -362,6 +369,20 @@ class MainActivity : ComponentActivity() {
         if (intent.hasExtra(EXTRA_INITIAL_TAB)) {
             activeTab = intent.getIntExtra(EXTRA_INITIAL_TAB, activeTab)
         }
+        handleUpdateIntent(intent, application as HangarZeroApp)
+    }
+
+    private fun handleUpdateIntent(intent: Intent?, hzApp: HangarZeroApp) {
+        if (intent == null) return
+        val installPath = intent.getStringExtra(EXTRA_INSTALL_APK_PATH)
+        if (!installPath.isNullOrBlank()) {
+            intent.removeExtra(EXTRA_INSTALL_APK_PATH)
+            hzApp.appUpdater.launchApkInstall(this, installPath)
+        }
+        if (intent.getBooleanExtra(EXTRA_OPEN_UPDATE_DIALOG, false)) {
+            intent.removeExtra(EXTRA_OPEN_UPDATE_DIALOG)
+            hzApp.appUpdater.showUpdateDialog()
+        }
     }
 
     private fun requestNotificationPermissionIfNeeded() {
@@ -378,5 +399,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_INITIAL_TAB = "extra_initial_tab"
+        const val EXTRA_OPEN_UPDATE_DIALOG = "extra_open_update_dialog"
+        const val EXTRA_INSTALL_APK_PATH = "extra_install_apk_path"
     }
 }
