@@ -62,4 +62,39 @@ class NetworkOptionsTest {
 
         assertNull(EngineManager.friendlyRiskControlMessage("ERROR: Video unavailable", isBilibili = true).takeIf { it?.contains("b23.tv") == true })
     }
+
+    @Test
+    fun attachesCookiesWhenEnabledAndSleepsRequestsForYouTubeOnly() {
+        val enabledSettings = AppSettings(
+            proxyMode = ProxyMode.CUSTOM,
+            proxyUrl = "http://127.0.0.1:7890",
+            cookiesEnabled = true,
+            cookiesFileName = "cookies.txt",
+        )
+        val ytOpts = EngineManager.resolveNetworkOptions(
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            enabledSettings,
+            cookiesFilePath = "/data/user/0/com.hangarzero.android/files/cookies/cookies.txt",
+        )
+        assertEquals("/data/user/0/com.hangarzero.android/files/cookies/cookies.txt", ytOpts.cookiesPath)
+        assertEquals(1, ytOpts.sleepRequestsSecs)
+        assertTrue(ytOpts.description.contains("Cookies"))
+        assertTrue(ytOpts.description.contains("--sleep-requests 1"))
+
+        val youtuBeOpts = EngineManager.resolveNetworkOptions(
+            "https://youtu.be/dQw4w9WgXcQ",
+            enabledSettings,
+            cookiesFilePath = "/path/cookies.txt",
+        )
+        assertEquals(1, youtuBeOpts.sleepRequestsSecs)
+
+        val disabledSettings = enabledSettings.copy(cookiesEnabled = false)
+        val biliOpts = EngineManager.resolveNetworkOptions(
+            "https://b23.tv/AbCd12",
+            disabledSettings,
+            cookiesFilePath = "/path/cookies.txt",
+        )
+        assertNull(biliOpts.cookiesPath)
+        assertNull(biliOpts.sleepRequestsSecs)
+    }
 }

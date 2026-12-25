@@ -7,6 +7,7 @@ import com.hangarzero.android.core.AppSettings
 import com.hangarzero.android.core.MediaPlatform
 import com.hangarzero.android.core.MediaStoreSaver
 import com.hangarzero.android.core.SavedMediaResult
+import com.hangarzero.android.core.SettingsRepository
 import com.hangarzero.android.core.UrlExtractor
 import com.hangarzero.android.service.DownloadQuality
 import com.hangarzero.android.service.TaskSpec
@@ -24,6 +25,8 @@ import java.io.IOException
 
 data class EffectiveNetworkOptions(
     val proxyOption: String?,
+    val cookiesPath: String?,
+    val sleepRequestsSecs: Int?,
     val description: String,
 )
 
@@ -130,7 +133,10 @@ class EngineManager(
         val platformLabel = matchedPlatform?.name ?: UrlExtractor.detectPlatform(cleanUrl).displayLabel
         val isTwitter = matchedPlatform?.id == "twitter" ||
             UrlExtractor.detectPlatform(cleanUrl) == MediaPlatform.TWITTER_X
-        val netOpts = resolveNetworkOptions(cleanUrl, settings, rules)
+        val cookiesPath = File(context.filesDir, SettingsRepository.COOKIES_RELATIVE_PATH)
+            .takeIf { it.isFile && it.length() > 0L }
+            ?.absolutePath
+        val netOpts = resolveNetworkOptions(cleanUrl, settings, cookiesPath, rules)
         val hasPlugins = pluginManager.hasInstalledPlugins()
 
         onLog(
@@ -409,6 +415,12 @@ class EngineManager(
         if (opts.proxyOption != null) {
             req.addOption("--proxy", opts.proxyOption)
         }
+        if (opts.cookiesPath != null) {
+            req.addOption("--cookies", opts.cookiesPath)
+        }
+        if (opts.sleepRequestsSecs != null) {
+            req.addOption("--sleep-requests", opts.sleepRequestsSecs)
+        }
         if (pluginManager.hasInstalledPlugins()) {
             req.addOption("--plugin-dirs", pluginManager.pluginsDir.absolutePath)
         }
@@ -423,28 +435,35 @@ class EngineManager(
         fun resolveNetworkOptions(
             url: String,
             settings: AppSettings,
+            cookiesFilePath: String? = null,
             rules: PlatformRules = YtdlpPluginManager.DEFAULT_RULES,
         ): EffectiveNetworkOptions {
             val isDomestic = rules.isDomestic(url)
             val customProxy = settings.activeProxyUrl
-            return when {
+            val (proxyOption, proxyDesc) = when {
                 isDomestic && settings.bypassProxyForDomestic && customProxy != null ->
-                    EffectiveNetworkOptions(
-                        proxyOption = "",
-                        description = "国内平台直连（已绕过自定义代理 --proxy \"\"）",
-                    )
+                    "" to "国内平台直连（已绕过自定义代理 --proxy \"\"）"
 
                 isDomestic && settings.bypassProxyForDomestic ->
-                    EffectiveNetworkOptions(
-                        proxyOption = null,
-                        description = "国内平台直连",
-                    )
+                    null to "国内平台直连"
 
-                else -> EffectiveNetworkOptions(
-                    proxyOption = customProxy,
-                    description = "代理: ${customProxy ?: "直连"}",
-                )
+                else -> customProxy to "代理: ${customProxy ?: "直连"}"
             }
+
+            val activeCookies = cookiesFilePath
+                ?.takeIf { settings.cookiesEnabled && it.isNotBlank() }
+            val sleepSecs = if (rules.isYouTube(url)) 1 else null
+
+            val descParts = mutableListOf(proxyDesc)
+            if (activeCookies != null) descParts.add("Cookies 已启用")
+            if (sleepSecs != null) descParts.add("--sleep-requests $sleepSecs")
+
+            return EffectiveNetworkOptions(
+                proxyOption = proxyOption,
+                cookiesPath = activeCookies,
+                sleepRequestsSecs = sleepSecs,
+                description = descParts.joinToString(" | "),
+            )
         }
 
         fun friendlyRiskControlMessage(

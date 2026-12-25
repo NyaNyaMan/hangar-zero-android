@@ -1,5 +1,7 @@
 package com.hangarzero.android.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -72,6 +74,26 @@ fun SettingsScreen(
 
     var cacheBytes by remember { mutableLongStateOf(0L) }
     var cacheNotice by remember { mutableStateOf<String?>(null) }
+
+    var cookiesNotice by remember { mutableStateOf<String?>(null) }
+    var cookiesError by remember { mutableStateOf<String?>(null) }
+
+    val cookiesPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                cookiesNotice = null
+                cookiesError = null
+                try {
+                    val name = settingsRepository.importCookiesFromUri(uri)
+                    cookiesNotice = "已导入并启用 $name"
+                } catch (e: Exception) {
+                    cookiesError = e.message ?: "导入 cookies.txt 失败"
+                }
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         cacheBytes = engineManager.getTempCacheSizeBytes()
@@ -231,6 +253,93 @@ fun SettingsScreen(
                             uncheckedBorderColor = c.borderSubtle,
                         ),
                     )
+                }
+            }
+        }
+
+        // Cookies import card
+        item {
+            HzCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Cookies 文件（cookies.txt）",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = c.textPrimary,
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "导入 Netscape 格式 cookies.txt 应对 YouTube / X / B 站登录校验",
+                            fontSize = 11.sp,
+                            color = c.textSecondary,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Switch(
+                        checked = settings.cookiesEnabled && settings.hasImportedCookies,
+                        enabled = settings.hasImportedCookies,
+                        onCheckedChange = { enabled ->
+                            scope.launch { settingsRepository.setCookiesEnabled(enabled) }
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = c.accentOn,
+                            checkedTrackColor = c.accent,
+                            uncheckedThumbColor = c.textMuted,
+                            uncheckedTrackColor = c.bgSubtle,
+                            uncheckedBorderColor = c.borderSubtle,
+                        ),
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = if (settings.hasImportedCookies) {
+                        "${settings.cookiesFileName} · 更新于 ${settings.cookiesUpdatedAt}"
+                    } else {
+                        "未导入"
+                    },
+                    style = MonoTabularStyle,
+                    color = c.textMuted,
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    HzOutlineButton(
+                        text = if (settings.hasImportedCookies) "重新导入" else "导入 cookies.txt",
+                        onClick = {
+                            cookiesPicker.launch(
+                                arrayOf("text/plain", "text/*", "application/octet-stream"),
+                            )
+                        },
+                    )
+                    if (settings.hasImportedCookies) {
+                        HzOutlineButton(
+                            text = "清除",
+                            contentColor = c.danger,
+                            onClick = {
+                                scope.launch {
+                                    settingsRepository.clearCookies()
+                                    cookiesNotice = "已清除 cookies.txt"
+                                    cookiesError = null
+                                }
+                            },
+                        )
+                    }
+                }
+                if (cookiesNotice != null) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(text = cookiesNotice.orEmpty(), fontSize = 11.sp, color = c.success)
+                }
+                if (cookiesError != null) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(text = cookiesError.orEmpty(), fontSize = 11.sp, color = c.danger)
                 }
             }
         }

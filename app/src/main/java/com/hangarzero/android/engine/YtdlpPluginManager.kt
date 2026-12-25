@@ -76,6 +76,14 @@ data class PlatformRules(
             hostMatches(host, "acgvideo.com")
     }
 
+    fun isYouTube(url: String): Boolean {
+        val host = extractHost(url)
+        if (host.isEmpty()) return false
+        return hostMatches(host, "youtube.com") ||
+            hostMatches(host, "youtu.be") ||
+            hostMatches(host, "music.youtube.com")
+    }
+
     fun matchErrorHint(rawError: String, isBilibili: Boolean): String? {
         val lower = rawError.lowercase()
         if (isBilibili && (
