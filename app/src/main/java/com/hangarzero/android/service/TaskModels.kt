@@ -1,6 +1,7 @@
 package com.hangarzero.android.service
 
 import com.hangarzero.android.core.SavedMediaResult
+import com.hangarzero.android.engine.SniffedStream
 import com.hangarzero.android.engine.TwitterOutputMode
 import java.io.Serializable
 import java.util.UUID
@@ -45,6 +46,16 @@ sealed interface TaskSpec : Serializable {
         override val displayTitle: String
             get() = title
     }
+
+    data class DownloadSniffedStream(
+        val originalUrl: String,
+        val title: String,
+        val stream: SniffedStream,
+        val quality: DownloadQuality = DownloadQuality.BEST,
+    ) : TaskSpec {
+        override val displayTitle: String
+            get() = title
+    }
 }
 
 enum class TaskStatus(val label: String) {
@@ -75,4 +86,5 @@ data class TaskItem(
     val error: String? = null,
     val outputs: List<SavedMediaResult> = emptyList(),
     val logs: List<TaskLogLine> = emptyList(),
+    val manualSniffSpec: TaskSpec.DownloadUrl? = null,
 )

@@ -15,6 +15,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.hangarzero.android.HangarZeroApp
 import com.hangarzero.android.R
+import com.hangarzero.android.engine.ManualSniffRequiredException
 import com.hangarzero.android.ui.MainActivity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -105,12 +106,32 @@ class TaskForegroundService : Service() {
                         },
                         onLog = { level, line -> repo.appendLog(task.id, level, line) },
                     )
+
+                    is TaskSpec.DownloadSniffedStream -> app.engineManager.executeSniffedStreamTask(
+                        taskId = task.id,
+                        spec = spec,
+                        settings = settings,
+                        onProgress = { pct, stage, msg ->
+                            repo.updateProgress(task.id, pct, stage, msg)
+                            val now = System.currentTimeMillis()
+                            if (now - lastNotifMs >= 450L || pct >= 99f) {
+                                lastNotifMs = now
+                                updateNotification(task.id, task.title, "$stage · $msg", pct.toInt())
+                            }
+                        },
+                        onLog = { level, line -> repo.appendLog(task.id, level, line) },
+                    )
                 }
                 repo.markCompleted(task.id, outputs)
                 repo.appendLog(task.id, "sys", "任务完成，共保存 ${outputs.size} 个文件")
                 postResultNotification(task.title, "已保存 ${outputs.size} 个文件至相册/媒体库")
             } catch (_: CancellationException) {
                 repo.appendLog(task.id, "sys", "任务已中止")
+            } catch (e: ManualSniffRequiredException) {
+                val msg = e.message?.takeIf { it.isNotBlank() } ?: "需要手动触发播放"
+                repo.markFailed(task.id, msg, manualSniffSpec = e.originalSpec)
+                repo.appendLog(task.id, "warn", msg)
+                postResultNotification(task.title, "静默嗅探超时，请打开页面手动触发播放")
             } catch (e: Exception) {
                 val msg = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
                 repo.markFailed(task.id, msg)

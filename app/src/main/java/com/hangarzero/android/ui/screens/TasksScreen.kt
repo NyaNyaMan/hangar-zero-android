@@ -40,7 +40,9 @@ import com.hangarzero.android.core.MediaStoreSaver
 import com.hangarzero.android.core.SavedMediaResult
 import com.hangarzero.android.service.TaskItem
 import com.hangarzero.android.service.TaskRepository
+import com.hangarzero.android.service.TaskSpec
 import com.hangarzero.android.service.TaskStatus
+import com.hangarzero.android.ui.ManualSniffActivity
 import com.hangarzero.android.ui.components.HzBadge
 import com.hangarzero.android.ui.components.HzBadgeTone
 import com.hangarzero.android.ui.components.HzCard
@@ -107,6 +109,7 @@ fun TasksScreen(taskRepository: TaskRepository) {
                 onCancel = { taskRepository.cancelTask(item.id) },
                 onShare = { media -> shareMedia(context, media) },
                 onPreview = { media -> previewMedia(context, media) },
+                onManualSniff = { spec -> ManualSniffActivity.start(context, spec) },
             )
         }
     }
@@ -118,6 +121,7 @@ private fun TaskCard(
     onCancel: () -> Unit,
     onShare: (SavedMediaResult) -> Unit,
     onPreview: (SavedMediaResult) -> Unit,
+    onManualSniff: (TaskSpec.DownloadUrl) -> Unit,
 ) {
     val c = LocalHangarColors.current
     var expanded by remember(item.id) { mutableStateOf(item.status == TaskStatus.FAILED) }
@@ -203,6 +207,16 @@ private fun TaskCard(
                     contentColor = c.danger,
                 )
             }
+        }
+
+        if (item.manualSniffSpec != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            HzOutlineButton(
+                text = "打开页面手动触发播放",
+                onClick = { onManualSniff(item.manualSniffSpec) },
+                modifier = Modifier.fillMaxWidth(),
+                contentColor = c.accent,
+            )
         }
 
         if (item.outputs.isNotEmpty()) {

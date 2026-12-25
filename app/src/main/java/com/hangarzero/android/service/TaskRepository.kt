@@ -25,6 +25,7 @@ class TaskRepository(private val engineManager: EngineManager) {
         val subtitle = when (spec) {
             is TaskSpec.DownloadUrl -> spec.url
             is TaskSpec.LocalVideoToGif -> "${spec.gifFps} FPS · 最大 ${spec.gifMaxWidth}px"
+            is TaskSpec.DownloadSniffedStream -> "嗅探 ${spec.stream.priority.label} · ${spec.originalUrl}"
         }
         val item = TaskItem(
             title = spec.displayTitle,
@@ -91,7 +92,11 @@ class TaskRepository(private val engineManager: EngineManager) {
         }
     }
 
-    fun markFailed(taskId: String, error: String) {
+    fun markFailed(
+        taskId: String,
+        error: String,
+        manualSniffSpec: TaskSpec.DownloadUrl? = null,
+    ) {
         updateTask(taskId) {
             if (it.status == TaskStatus.CANCELLED) it
             else it.copy(
@@ -99,6 +104,7 @@ class TaskRepository(private val engineManager: EngineManager) {
                 stage = "失败",
                 message = error,
                 error = error,
+                manualSniffSpec = manualSniffSpec,
             )
         }
     }

@@ -30,6 +30,11 @@ data class EffectiveNetworkOptions(
     val description: String,
 )
 
+class ManualSniffRequiredException(
+    val originalSpec: TaskSpec.DownloadUrl,
+    message: String,
+) : IOException(message)
+
 class EngineManager(
     private val context: Context,
     private val pluginManager: YtdlpPluginManager,
@@ -157,6 +162,36 @@ class EngineManager(
             throw e
         } catch (e: Exception) {
             val rawMsg = e.message.orEmpty()
+            if (settings.enableWebSniffFallback &&
+                MediaSniffMatcher.shouldTriggerSniffFallback(rawMsg)
+            ) {
+                onLog("info", "yt-dlp 无法直接解析该页面，正在切换系统 WebView 媒体嗅探兜底...")
+                onProgress(8f, "媒体嗅探", "正在静默检测页面视频流")
+                val captured = WebViewMediaSniffer.sniffSilent(
+                    context = context,
+                    pageUrl = cleanUrl,
+                    onLog = onLog,
+                )
+                if (captured != null) {
+                    return@withContext executeSniffedStreamFlow(
+                        taskId = taskId,
+                        originalUrl = cleanUrl,
+                        fallbackTitle = spec.title,
+                        stream = captured,
+                        quality = spec.quality,
+                        netOpts = netOpts,
+                        workDir = workDir,
+                        onProgress = onProgress,
+                        onLog = onLog,
+                    )
+                }
+                val fallbackMsg = "静默嗅探超时未捕获到媒体流，可点击「打开页面手动触发播放」继续"
+                onLog("warn", fallbackMsg)
+                throw ManualSniffRequiredException(
+                    originalSpec = spec.copy(url = cleanUrl),
+                    message = fallbackMsg,
+                )
+            }
             val hint = rules.matchErrorHint(rawMsg, isBilibili = rules.isBilibili(cleanUrl))
             if (hint != null) {
                 onLog("err", "[yt-dlp 原始错误] $rawMsg")
@@ -166,6 +201,173 @@ class EngineManager(
         } finally {
             workDir.deleteRecursively()
         }
+    }
+
+    suspend fun executeSniffedStreamTask(
+        taskId: String,
+        spec: TaskSpec.DownloadSniffedStream,
+        settings: AppSettings,
+        onProgress: (Float, String, String) -> Unit,
+        onLog: (String, String) -> Unit,
+    ): List<SavedMediaResult> = withContext(Dispatchers.IO) {
+        ensureInitialized(onLog)
+        val rules = pluginManager.currentRules()
+        val cookiesPath = File(context.filesDir, SettingsRepository.COOKIES_RELATIVE_PATH)
+            .takeIf { it.isFile && it.length() > 0L }
+            ?.absolutePath
+        val netOpts = resolveNetworkOptions(spec.originalUrl, settings, cookiesPath, rules)
+        val workDir = File(cacheRoot, taskId).apply { mkdirs() }
+        try {
+            executeSniffedStreamFlow(
+                taskId = taskId,
+                originalUrl = spec.originalUrl,
+                fallbackTitle = spec.title,
+                stream = spec.stream,
+                quality = spec.quality,
+                netOpts = netOpts,
+                workDir = workDir,
+                onProgress = onProgress,
+                onLog = onLog,
+            )
+        } finally {
+            workDir.deleteRecursively()
+        }
+    }
+
+    private fun executeSniffedStreamFlow(
+        taskId: String,
+        originalUrl: String,
+        fallbackTitle: String,
+        stream: SniffedStream,
+        quality: DownloadQuality,
+        netOpts: EffectiveNetworkOptions,
+        workDir: File,
+        onProgress: (Float, String, String) -> Unit,
+        onLog: (String, String) -> Unit,
+    ): List<SavedMediaResult> {
+        onLog("info", "已通过媒体嗅探捕获直链（${stream.priority.label}）")
+        if (!stream.referer.isNullOrBlank()) {
+            onLog("info", "已透传 Referer / User-Agent${if (!stream.cookie.isNullOrBlank()) " / Cookie" else ""}")
+        }
+        onProgress(12f, "嗅探直链下载", "正在交由 yt-dlp 与 FFmpeg 下载合并")
+
+        workDir.listFiles()?.forEach { it.deleteRecursively() }
+        workDir.mkdirs()
+
+        val baseName = sanitizeFileStem(
+            stream.pageTitle?.takeIf { it.isNotBlank() } ?: fallbackTitle,
+        )
+        val req = YoutubeDLRequest(stream.streamUrl).apply {
+            addOption("--newline")
+            addOption("--no-mtime")
+            addOption("--no-playlist")
+            addOption("--encoding", "utf-8")
+            if (netOpts.proxyOption != null) {
+                addOption("--proxy", netOpts.proxyOption)
+            }
+            if (stream.cookie.isNullOrBlank() && netOpts.cookiesPath != null) {
+                addOption("--cookies", netOpts.cookiesPath)
+            }
+            if (!stream.referer.isNullOrBlank()) {
+                addOption("--add-header", "Referer:${stream.referer}")
+            }
+            if (!stream.userAgent.isNullOrBlank()) {
+                addOption("--add-header", "User-Agent:${stream.userAgent}")
+            }
+            if (!stream.origin.isNullOrBlank()) {
+                addOption("--add-header", "Origin:${stream.origin}")
+            }
+            if (!stream.cookie.isNullOrBlank()) {
+                addOption("--add-header", "Cookie:${stream.cookie}")
+            }
+            if (pluginManager.hasInstalledPlugins()) {
+                addOption("--plugin-dirs", pluginManager.pluginsDir.absolutePath)
+            }
+
+            when (quality) {
+                DownloadQuality.BEST -> {
+                    addOption("-f", "bv*+ba/b")
+                    addOption("--merge-output-format", "mp4")
+                }
+
+                DownloadQuality.P1080 -> {
+                    addOption("-f", "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b")
+                    addOption("--merge-output-format", "mp4")
+                }
+
+                DownloadQuality.P720 -> {
+                    addOption("-f", "bv*[height<=720]+ba/b[height<=720]/bv*+ba/b")
+                    addOption("--merge-output-format", "mp4")
+                }
+
+                DownloadQuality.AUDIO_MP3 -> {
+                    addOption("-f", "ba/b")
+                    addOption("-x")
+                    addOption("--audio-format", "mp3")
+                    addOption("--audio-quality", "0")
+                }
+
+                DownloadQuality.AUDIO_M4A -> {
+                    addOption("-f", "ba/b")
+                    addOption("-x")
+                    addOption("--audio-format", "m4a")
+                    addOption("--audio-quality", "0")
+                }
+            }
+
+            addOption("-o", File(workDir, "$baseName.%(ext)s").absolutePath)
+        }
+
+        try {
+            YoutubeDL.getInstance().execute(req, taskId) { progress, eta, line ->
+                if (progress >= 0f) {
+                    val mapped = 12f + (progress * 0.80f).coerceIn(0f, 80f)
+                    val msg = if (eta > 0) "剩余 ${eta}s" else "下载合并中"
+                    onProgress(mapped, "下载中", msg)
+                }
+                if (line.isNotBlank() && !line.startsWith("[download]")) {
+                    onLog("info", line)
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: YoutubeDL.CanceledException) {
+            throw e
+        } catch (e: Exception) {
+            val rules = pluginManager.currentRules()
+            val rawMsg = e.message.orEmpty()
+            val hint = rules.matchErrorHint(rawMsg, isBilibili = rules.isBilibili(originalUrl))
+            if (hint != null) {
+                onLog("err", "[yt-dlp 原始错误] $rawMsg")
+                throw IOException(hint, e)
+            }
+            throw e
+        }
+
+        val files = workDir.listFiles()
+            ?.filter { it.isFile && !isTempFragment(it) }
+            ?.sortedBy { it.name }
+            .orEmpty()
+        if (files.isEmpty()) {
+            throw IOException("嗅探直链下载结束，但未找到生成的媒体文件")
+        }
+
+        onProgress(95f, "写入相册", "正在保存到系统媒体库")
+        val savedList = mutableListOf<SavedMediaResult>()
+        for (file in files) {
+            val saved = MediaStoreSaver.saveToGallery(context, file, file.name)
+            onLog("info", "已存入媒体库: ${saved.displayName} (${MediaStoreSaver.formatBytes(saved.sizeBytes)})")
+            savedList.add(saved)
+        }
+        return savedList
+    }
+
+    private fun sanitizeFileStem(raw: String): String {
+        val cleaned = raw
+            .replace(Regex("[\\\\/:*?\"<>|\\r\\n\\t]+"), "_")
+            .trim(' ', '.', '_')
+            .take(64)
+        return cleaned.ifBlank { "sniffed_media_${System.currentTimeMillis() / 1000}" }
     }
 
     private fun executeTwitterFlow(

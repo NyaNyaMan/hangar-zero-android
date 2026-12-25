@@ -344,6 +344,46 @@ fun SettingsScreen(
             }
         }
 
+        // Generic page WebView media sniffing fallback
+        item {
+            HzCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "通用页面媒体嗅探兜底",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = c.textPrimary,
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "仅在 yt-dlp 无法解析陌生/动态渲染页面时启用系统 WebView 捕获直链，不影响正常直通平台",
+                            fontSize = 11.sp,
+                            color = c.textSecondary,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Switch(
+                        checked = settings.enableWebSniffFallback,
+                        onCheckedChange = { enabled ->
+                            scope.launch { settingsRepository.setEnableWebSniffFallback(enabled) }
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = c.accentOn,
+                            checkedTrackColor = c.accent,
+                            uncheckedThumbColor = c.textMuted,
+                            uncheckedTrackColor = c.bgSubtle,
+                            uncheckedBorderColor = c.borderSubtle,
+                        ),
+                    )
+                }
+            }
+        }
+
         // yt-dlp update
         item {
             HzCard {

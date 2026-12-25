@@ -50,6 +50,7 @@ data class AppSettings(
     val proxyMode: ProxyMode = ProxyMode.DIRECT,
     val proxyUrl: String = "",
     val bypassProxyForDomestic: Boolean = true,
+    val enableWebSniffFallback: Boolean = true,
     val cookiesEnabled: Boolean = false,
     val cookiesFileName: String = "",
     val cookiesUpdatedAt: String = "",
@@ -67,6 +68,7 @@ class SettingsRepository(private val context: Context) {
         val PROXY_MODE = stringPreferencesKey("proxy_mode")
         val PROXY_URL = stringPreferencesKey("proxy_url")
         val BYPASS_DOMESTIC_PROXY = booleanPreferencesKey("bypass_domestic_proxy")
+        val ENABLE_WEB_SNIFF_FALLBACK = booleanPreferencesKey("enable_web_sniff_fallback")
         val COOKIES_ENABLED = booleanPreferencesKey("cookies_enabled")
         val COOKIES_FILE_NAME = stringPreferencesKey("cookies_file_name")
         val COOKIES_UPDATED_AT = stringPreferencesKey("cookies_updated_at")
@@ -81,6 +83,7 @@ class SettingsRepository(private val context: Context) {
             proxyMode = ProxyMode.fromKey(prefs[Keys.PROXY_MODE]),
             proxyUrl = prefs[Keys.PROXY_URL].orEmpty(),
             bypassProxyForDomestic = prefs[Keys.BYPASS_DOMESTIC_PROXY] ?: true,
+            enableWebSniffFallback = prefs[Keys.ENABLE_WEB_SNIFF_FALLBACK] ?: true,
             cookiesEnabled = prefs[Keys.COOKIES_ENABLED] ?: false,
             cookiesFileName = prefs[Keys.COOKIES_FILE_NAME].orEmpty(),
             cookiesUpdatedAt = prefs[Keys.COOKIES_UPDATED_AT].orEmpty(),
@@ -102,6 +105,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setBypassProxyForDomestic(enabled: Boolean) {
         context.hangarDataStore.edit { it[Keys.BYPASS_DOMESTIC_PROXY] = enabled }
+    }
+
+    suspend fun setEnableWebSniffFallback(enabled: Boolean) {
+        context.hangarDataStore.edit { it[Keys.ENABLE_WEB_SNIFF_FALLBACK] = enabled }
     }
 
     suspend fun importCookiesFromUri(uri: Uri): String = withContext(Dispatchers.IO) {
