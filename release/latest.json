@@ -1,7 +1,7 @@
 {
-  "version_name": "0.1.1",
-  "version_code": 2,
-  "changelog": "接入 @nyanyaman/hz-ytdlp-plugins 规则插件热更新与 13 平台识别；移除 --force-ipv4；优化国内代理绕过与 B 站风控提示",
-  "sha256": "9bb8229f7139b63118fb5efbab890a6c0c94c3e561c99c63044121e8cf5dbc0f",
-  "apk_url": "https://github.com/NyaNyaMan/hangar-zero-android/releases/download/v0.1.1/hangar-zero-android-arm64-v0.1.1.apk"
+  "version_name": "0.1.2",
+  "version_code": 3,
+  "changelog": "新增 cookies.txt 持久化导入与 YouTube 请求限速；新增系统 WebView 媒体流嗅探兜底（静默捕获 + 极简手动触发播放）",
+  "sha256": "70df47235231869ce9685871c3eb269e7efcba7f439a2fc10643788c747d1d03",
+  "apk_url": "https://github.com/NyaNyaMan/hangar-zero-android/releases/download/v0.1.2/hangar-zero-android-arm64-v0.1.2.apk"
 }
