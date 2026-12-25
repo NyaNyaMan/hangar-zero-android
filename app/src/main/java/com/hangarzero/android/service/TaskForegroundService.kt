@@ -15,6 +15,8 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.hangarzero.android.HangarZeroApp
 import com.hangarzero.android.R
+import com.hangarzero.android.core.MediaStoreSaver
+import com.hangarzero.android.engine.FormatFallbackException
 import com.hangarzero.android.engine.ManualSniffRequiredException
 import com.hangarzero.android.ui.MainActivity
 import kotlinx.coroutines.CancellationException
@@ -121,10 +123,63 @@ class TaskForegroundService : Service() {
                         },
                         onLog = { level, line -> repo.appendLog(task.id, level, line) },
                     )
+
+                    is TaskSpec.BatchTextConvert -> app.engineManager.executeTextConvertTask(
+                        taskId = task.id,
+                        spec = spec,
+                        onProgress = { pct, stage, msg ->
+                            repo.updateProgress(task.id, pct, stage, msg)
+                            val now = System.currentTimeMillis()
+                            if (now - lastNotifMs >= 450L || pct >= 99f) {
+                                lastNotifMs = now
+                                updateNotification(task.id, task.title, "$stage · $msg", pct.toInt())
+                            }
+                        },
+                        onLog = { level, line -> repo.appendLog(task.id, level, line) },
+                    )
+
+                    is TaskSpec.BatchFormatConvert -> app.engineManager.executeFormatConvertTask(
+                        taskId = task.id,
+                        spec = spec,
+                        onProgress = { pct, stage, msg ->
+                            repo.updateProgress(task.id, pct, stage, msg)
+                            val now = System.currentTimeMillis()
+                            if (now - lastNotifMs >= 450L || pct >= 99f) {
+                                lastNotifMs = now
+                                updateNotification(task.id, task.title, "$stage · $msg", pct.toInt())
+                            }
+                        },
+                        onLog = { level, line -> repo.appendLog(task.id, level, line) },
+                    )
+
+                    is TaskSpec.VideoCompress -> app.engineManager.executeVideoCompressTask(
+                        taskId = task.id,
+                        spec = spec,
+                        onProgress = { pct, stage, msg ->
+                            repo.updateProgress(task.id, pct, stage, msg)
+                            val now = System.currentTimeMillis()
+                            if (now - lastNotifMs >= 450L || pct >= 99f) {
+                                lastNotifMs = now
+                                updateNotification(task.id, task.title, "$stage · $msg", pct.toInt())
+                            }
+                        },
+                        onLog = { level, line -> repo.appendLog(task.id, level, line) },
+                    )
                 }
-                repo.markCompleted(task.id, outputs)
-                repo.appendLog(task.id, "sys", "任务完成，共保存 ${outputs.size} 个文件")
-                postResultNotification(task.title, "已保存 ${outputs.size} 个文件至相册/媒体库")
+                val summaryOverride = when {
+                    spec is TaskSpec.VideoCompress && outputs.firstOrNull()?.originalSizeBytes != null -> {
+                        val first = outputs.first()
+                        MediaStoreSaver.formatCompressionSummary(first.originalSizeBytes!!, first.sizeBytes)
+                    }
+                    spec is TaskSpec.BatchTextConvert -> {
+                        val dest = if (spec.outputTreeUri != null) "所选目录" else "Download/HangarZero/TextConvert"
+                        "已转码 ${outputs.size} 个文件至 $dest"
+                    }
+                    else -> null
+                }
+                repo.markCompleted(task.id, outputs, summaryOverride = summaryOverride)
+                repo.appendLog(task.id, "sys", summaryOverride ?: "任务完成，共保存 ${outputs.size} 个文件")
+                postResultNotification(task.title, summaryOverride ?: "已保存 ${outputs.size} 个文件至相册/媒体库")
             } catch (_: CancellationException) {
                 repo.appendLog(task.id, "sys", "任务已中止")
             } catch (e: ManualSniffRequiredException) {
@@ -132,6 +187,16 @@ class TaskForegroundService : Service() {
                 repo.markFailed(task.id, msg, manualSniffSpec = e.originalSpec)
                 repo.appendLog(task.id, "warn", msg)
                 postResultNotification(task.title, "静默嗅探超时，请打开页面手动触发播放")
+            } catch (e: FormatFallbackException) {
+                val msg = e.message?.takeIf { it.isNotBlank() } ?: "无损转封装不兼容"
+                repo.markFailed(
+                    taskId = task.id,
+                    error = msg,
+                    retryTaskSpec = e.retrySpec,
+                    retryActionLabel = e.actionLabel,
+                )
+                repo.appendLog(task.id, "warn", msg)
+                postResultNotification(task.title, "容器不兼容，可点击任务卡片一键转 AAC 重试")
             } catch (e: Exception) {
                 val msg = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
                 repo.markFailed(task.id, msg)

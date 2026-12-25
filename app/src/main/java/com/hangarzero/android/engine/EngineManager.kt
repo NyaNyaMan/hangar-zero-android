@@ -115,7 +115,8 @@ class EngineManager(
     fun cancelActiveTask(taskId: String) {
         runCatching { YoutubeDL.getInstance().destroyProcessById(taskId) }
         runCatching { YoutubeDL.getInstance().destroyProcessById("${taskId}_probe") }
-        FfmpegGifConverter.cancelProcess(taskId)
+        FfmpegRunner.cancelProcess(taskId)
+        VideoCompressor.cancelTask(taskId)
     }
 
     suspend fun executeDownloadTask(
@@ -593,6 +594,117 @@ class EngineManager(
             onProgress(97f, "写入相册", "正在保存 GIF 到 Pictures/HangarZero")
             val saved = MediaStoreSaver.saveToGallery(context, outGif, "$stem.gif")
             onLog("info", "已存入相册: ${saved.displayName} (${MediaStoreSaver.formatBytes(saved.sizeBytes)})")
+            listOf(saved)
+        } finally {
+            workDir.deleteRecursively()
+        }
+    }
+
+    suspend fun executeTextConvertTask(
+        taskId: String,
+        spec: TaskSpec.BatchTextConvert,
+        onProgress: (Float, String, String) -> Unit,
+        onLog: (String, String) -> Unit,
+    ): List<SavedMediaResult> = withContext(Dispatchers.IO) {
+        if (spec.files.isEmpty()) {
+            throw IllegalArgumentException("未选择任何待转码文件")
+        }
+        val workDir = File(cacheRoot, taskId).apply { mkdirs() }
+        val outputTreeUri = spec.outputTreeUri?.takeIf { it.isNotBlank() }?.let(Uri::parse)
+        val outputs = mutableListOf<SavedMediaResult>()
+        val total = spec.files.size
+
+        try {
+            for ((idx, item) in spec.files.withIndex()) {
+                val pct = ((idx.toFloat() / total.toFloat()) * 95f).coerceIn(0f, 95f)
+                onProgress(pct, "文本转码", "${idx + 1}/$total · ${item.displayName}")
+
+                val srcUri = Uri.parse(item.uri)
+                val rawBytes = context.contentResolver.openInputStream(srcUri)?.use { it.readBytes() }
+                    ?: throw IOException("无法读取文件: ${item.displayName}")
+                val converted = TextEncodingDetector.convertBytes(
+                    input = rawBytes,
+                    source = item.sourceEncoding,
+                    target = spec.targetEncoding,
+                    lineEnding = spec.lineEnding,
+                )
+
+                val tmpOut = File(workDir, "txt_${idx}_${System.nanoTime()}.tmp")
+                try {
+                    FileOutputStream(tmpOut).use { it.write(converted) }
+                    val mime = MediaStoreSaver.guessMimeType(item.displayName)
+                    val saved = if (outputTreeUri != null) {
+                        MediaStoreSaver.saveFileToSafTree(
+                            context = context,
+                            treeUri = outputTreeUri,
+                            sourceFile = tmpOut,
+                            displayName = item.displayName,
+                            mimeType = mime,
+                        )
+                    } else {
+                        MediaStoreSaver.saveTextToDownloads(
+                            context = context,
+                            sourceFile = tmpOut,
+                            desiredName = item.displayName,
+                        )
+                    }
+                    onLog(
+                        "info",
+                        "${item.displayName}: ${item.sourceEncoding.label} → ${spec.targetEncoding.label} (${MediaStoreSaver.formatBytes(saved.sizeBytes)})",
+                    )
+                    outputs.add(saved)
+                } finally {
+                    if (tmpOut.exists()) tmpOut.delete()
+                }
+            }
+            outputs
+        } finally {
+            workDir.deleteRecursively()
+        }
+    }
+
+    suspend fun executeFormatConvertTask(
+        taskId: String,
+        spec: TaskSpec.BatchFormatConvert,
+        onProgress: (Float, String, String) -> Unit,
+        onLog: (String, String) -> Unit,
+    ): List<SavedMediaResult> = withContext(Dispatchers.IO) {
+        if (spec.mode != FormatConvertMode.IMAGE_CONVERT) {
+            ensureInitialized(onLog)
+        }
+        val workDir = File(cacheRoot, taskId).apply { mkdirs() }
+        try {
+            FormatConverter.convertBatch(
+                context = context,
+                taskId = taskId,
+                spec = spec,
+                workDir = workDir,
+                onProgress = onProgress,
+                onLog = onLog,
+            )
+        } finally {
+            workDir.deleteRecursively()
+        }
+    }
+
+    suspend fun executeVideoCompressTask(
+        taskId: String,
+        spec: TaskSpec.VideoCompress,
+        onProgress: (Float, String, String) -> Unit,
+        onLog: (String, String) -> Unit,
+    ): List<SavedMediaResult> = withContext(Dispatchers.IO) {
+        // Ensure bundled ffmpeg is unpacked if software encoding or fallback is needed.
+        runCatching { ensureInitialized(onLog) }
+        val workDir = File(cacheRoot, taskId).apply { mkdirs() }
+        try {
+            val saved = VideoCompressor.compressVideo(
+                context = context,
+                taskId = taskId,
+                spec = spec,
+                workDir = workDir,
+                onProgress = onProgress,
+                onLog = onLog,
+            )
             listOf(saved)
         } finally {
             workDir.deleteRecursively()

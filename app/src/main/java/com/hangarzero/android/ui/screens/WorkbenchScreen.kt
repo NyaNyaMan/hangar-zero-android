@@ -3,6 +3,7 @@ package com.hangarzero.android.ui.screens
 import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -68,17 +69,66 @@ import com.hangarzero.android.ui.components.HzSegmentedControl
 import com.hangarzero.android.ui.theme.LocalHangarColors
 import com.hangarzero.android.ui.theme.MonoTabularStyle
 
+private enum class WorkbenchTool {
+    HOME,
+    TEXT_CONVERT,
+    FORMAT_CONVERT,
+    VIDEO_COMPRESS,
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WorkbenchScreen(onTaskSubmitted: () -> Unit) {
     val c = LocalHangarColors.current
     val context = LocalContext.current
 
+    var activeTool by remember { mutableStateOf(WorkbenchTool.HOME) }
     var inputText by remember { mutableStateOf("") }
     var inputError by remember { mutableStateOf<String?>(null) }
     var clipboardUrl by remember { mutableStateOf<String?>(null) }
     var pendingUrl by remember { mutableStateOf<String?>(null) }
     var pendingVideoUri by remember { mutableStateOf<Uri?>(null) }
+
+    BackHandler(enabled = activeTool != WorkbenchTool.HOME) {
+        activeTool = WorkbenchTool.HOME
+    }
+
+    when (activeTool) {
+        WorkbenchTool.TEXT_CONVERT -> {
+            TextConvertScreen(
+                onBack = { activeTool = WorkbenchTool.HOME },
+                onTaskSubmitted = {
+                    activeTool = WorkbenchTool.HOME
+                    onTaskSubmitted()
+                },
+            )
+            return
+        }
+
+        WorkbenchTool.FORMAT_CONVERT -> {
+            FormatConvertScreen(
+                onBack = { activeTool = WorkbenchTool.HOME },
+                onTaskSubmitted = {
+                    activeTool = WorkbenchTool.HOME
+                    onTaskSubmitted()
+                },
+            )
+            return
+        }
+
+        WorkbenchTool.VIDEO_COMPRESS -> {
+            VideoCompressScreen(
+                onBack = { activeTool = WorkbenchTool.HOME },
+                onTaskSubmitted = {
+                    activeTool = WorkbenchTool.HOME
+                    onTaskSubmitted()
+                },
+            )
+            return
+        }
+
+        WorkbenchTool.HOME -> Unit
+    }
 
     LaunchedEffect(Unit) {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -265,20 +315,20 @@ fun WorkbenchScreen(onTaskSubmitted: () -> Unit) {
                     icon = Icons.Outlined.SwapHoriz,
                     title = "格式转换",
                     subtitle = "音视频/图片无损转封装",
-                    badgeText = "Phase 2",
-                    badgeTone = HzBadgeTone.NEUTRAL,
-                    enabled = false,
-                    onClick = {},
+                    badgeText = "已就绪",
+                    badgeTone = HzBadgeTone.SUCCESS,
+                    enabled = true,
+                    onClick = { activeTool = WorkbenchTool.FORMAT_CONVERT },
                 )
                 ToolGridCard(
                     modifier = Modifier.weight(1f),
                     icon = Icons.Outlined.AutoAwesomeMotion,
                     title = "视频压制",
                     subtitle = "H.264 / H.265 / AV1",
-                    badgeText = "Phase 2",
-                    badgeTone = HzBadgeTone.NEUTRAL,
-                    enabled = false,
-                    onClick = {},
+                    badgeText = "已就绪",
+                    badgeTone = HzBadgeTone.SUCCESS,
+                    enabled = true,
+                    onClick = { activeTool = WorkbenchTool.VIDEO_COMPRESS },
                 )
             }
         }
@@ -293,10 +343,10 @@ fun WorkbenchScreen(onTaskSubmitted: () -> Unit) {
                     icon = Icons.Outlined.Translate,
                     title = "文本转码",
                     subtitle = "编码探测与批量转换",
-                    badgeText = "Phase 2",
-                    badgeTone = HzBadgeTone.NEUTRAL,
-                    enabled = false,
-                    onClick = {},
+                    badgeText = "已就绪",
+                    badgeTone = HzBadgeTone.SUCCESS,
+                    enabled = true,
+                    onClick = { activeTool = WorkbenchTool.TEXT_CONVERT },
                 )
                 Spacer(modifier = Modifier.weight(1f))
             }

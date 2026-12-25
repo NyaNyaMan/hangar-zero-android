@@ -26,6 +26,17 @@ class TaskRepository(private val engineManager: EngineManager) {
             is TaskSpec.DownloadUrl -> spec.url
             is TaskSpec.LocalVideoToGif -> "${spec.gifFps} FPS · 最大 ${spec.gifMaxWidth}px"
             is TaskSpec.DownloadSniffedStream -> "嗅探 ${spec.stream.priority.label} · ${spec.originalUrl}"
+            is TaskSpec.BatchTextConvert -> "${spec.files.size} 个文件 → ${spec.targetEncoding.label}"
+            is TaskSpec.BatchFormatConvert -> when (spec.mode) {
+                com.hangarzero.android.engine.FormatConvertMode.VIDEO_REMUX ->
+                    "${spec.fileUris.size} 个视频 → ${spec.videoFormat.label}"
+                com.hangarzero.android.engine.FormatConvertMode.AUDIO_EXTRACT ->
+                    "${spec.fileUris.size} 个文件 → ${spec.audioFormat.label}"
+                com.hangarzero.android.engine.FormatConvertMode.IMAGE_CONVERT ->
+                    "${spec.fileUris.size} 张图片 → ${spec.imageFormat.label}"
+            }
+            is TaskSpec.VideoCompress ->
+                "${spec.codec.label} · ${spec.qualityPreset.label} · ${spec.resolutionCap.label}"
         }
         val item = TaskItem(
             title = spec.displayTitle,
@@ -80,14 +91,20 @@ class TaskRepository(private val engineManager: EngineManager) {
         }
     }
 
-    fun markCompleted(taskId: String, outputs: List<SavedMediaResult>) {
+    fun markCompleted(
+        taskId: String,
+        outputs: List<SavedMediaResult>,
+        summaryOverride: String? = null,
+    ) {
         updateTask(taskId) {
             it.copy(
                 status = TaskStatus.COMPLETED,
                 progress = 100f,
                 stage = "已完成",
-                message = "已保存 ${outputs.size} 个文件到系统相册/媒体库",
+                message = summaryOverride ?: "已保存 ${outputs.size} 个文件到系统相册/媒体库",
                 outputs = outputs,
+                retryTaskSpec = null,
+                retryActionLabel = null,
             )
         }
     }
@@ -96,6 +113,8 @@ class TaskRepository(private val engineManager: EngineManager) {
         taskId: String,
         error: String,
         manualSniffSpec: TaskSpec.DownloadUrl? = null,
+        retryTaskSpec: TaskSpec? = null,
+        retryActionLabel: String? = null,
     ) {
         updateTask(taskId) {
             if (it.status == TaskStatus.CANCELLED) it
@@ -105,6 +124,8 @@ class TaskRepository(private val engineManager: EngineManager) {
                 message = error,
                 error = error,
                 manualSniffSpec = manualSniffSpec,
+                retryTaskSpec = retryTaskSpec,
+                retryActionLabel = retryActionLabel,
             )
         }
     }

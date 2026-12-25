@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hangarzero.android.core.MediaStoreSaver
 import com.hangarzero.android.core.SavedMediaResult
+import com.hangarzero.android.service.TaskForegroundService
 import com.hangarzero.android.service.TaskItem
 import com.hangarzero.android.service.TaskRepository
 import com.hangarzero.android.service.TaskSpec
@@ -110,6 +111,7 @@ fun TasksScreen(taskRepository: TaskRepository) {
                 onShare = { media -> shareMedia(context, media) },
                 onPreview = { media -> previewMedia(context, media) },
                 onManualSniff = { spec -> ManualSniffActivity.start(context, spec) },
+                onRetry = { spec -> TaskForegroundService.enqueueTask(context, spec) },
             )
         }
     }
@@ -122,6 +124,7 @@ private fun TaskCard(
     onShare: (SavedMediaResult) -> Unit,
     onPreview: (SavedMediaResult) -> Unit,
     onManualSniff: (TaskSpec.DownloadUrl) -> Unit,
+    onRetry: (TaskSpec) -> Unit,
 ) {
     val c = LocalHangarColors.current
     var expanded by remember(item.id) { mutableStateOf(item.status == TaskStatus.FAILED) }
@@ -219,6 +222,16 @@ private fun TaskCard(
             )
         }
 
+        if (item.retryTaskSpec != null && !item.retryActionLabel.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            HzOutlineButton(
+                text = item.retryActionLabel,
+                onClick = { onRetry(item.retryTaskSpec) },
+                modifier = Modifier.fillMaxWidth(),
+                contentColor = c.accent,
+            )
+        }
+
         if (item.outputs.isNotEmpty()) {
             Spacer(modifier = Modifier.height(10.dp))
             item.outputs.forEach { media ->
@@ -247,7 +260,14 @@ private fun TaskCard(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = MediaStoreSaver.formatBytes(media.sizeBytes),
+                                text = if (media.originalSizeBytes != null && media.originalSizeBytes > 0L) {
+                                    MediaStoreSaver.formatCompressionSummary(
+                                        media.originalSizeBytes,
+                                        media.sizeBytes,
+                                    )
+                                } else {
+                                    MediaStoreSaver.formatBytes(media.sizeBytes)
+                                },
                                 style = MonoTabularStyle,
                                 color = c.textMuted,
                             )
