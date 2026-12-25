@@ -100,6 +100,11 @@ object TextEncodingDetector {
 
     private val COMMON_TC_CHARS = (COMMON_SC_CHARS + TC_DISTINCT_CHARS).toHashSet()
 
+    private val COMMON_KO_CHARS = (
+        "이가은는을를에의도만로와과하되다요고지서한있없것수그저우나너보주오니시리라기아어자해할습입" +
+            "니데면며들인정사대중시일번년월생국어문테스글말"
+        ).toHashSet()
+
     fun isSupportedTextFileName(fileName: String): Boolean {
         val ext = fileName.substringAfterLast('.', "").lowercase()
         return ext in SUPPORTED_EXTENSIONS
@@ -279,7 +284,7 @@ object TextEncodingDetector {
     }
 
     private fun detectUtf16ByNullPattern(bytes: ByteArray, len: Int): TextEncodingOption? {
-        if (len < 4) return null
+        if (len < 12) return null
         var evenNull = 0
         var oddNull = 0
         var evenCount = 0
@@ -296,8 +301,8 @@ object TextEncodingDetector {
         val evenRatio = evenNull.toDouble() / evenCount.toDouble()
         val oddRatio = oddNull.toDouble() / oddCount.toDouble()
         return when {
-            oddRatio > 0.30 && evenRatio < 0.05 -> TextEncodingOption.UTF16_LE
-            evenRatio > 0.30 && oddRatio < 0.05 -> TextEncodingOption.UTF16_BE
+            oddNull >= 2 && oddRatio > 0.30 && evenRatio < 0.05 -> TextEncodingOption.UTF16_LE
+            evenNull >= 2 && evenRatio > 0.30 && oddRatio < 0.05 -> TextEncodingOption.UTF16_BE
             else -> null
         }
     }
@@ -335,6 +340,7 @@ object TextEncodingDetector {
         var tcDistinct = 0
         var kanaHits = 0
         var hangulHits = 0
+        var commonKoHits = 0
         var kanjiHits = 0
         var weirdHits = 0
 
@@ -347,7 +353,10 @@ object TextEncodingDetector {
                     nonAsciiCount++
                     when {
                         ch in '\u3040'..'\u309F' || ch in '\u30A0'..'\u30FF' || ch in '\uFF66'..'\uFF9F' -> kanaHits++
-                        ch in '\uAC00'..'\uD7A3' || ch in '\u3130'..'\u318F' -> hangulHits++
+                        ch in '\uAC00'..'\uD7A3' || ch in '\u3130'..'\u318F' -> {
+                            hangulHits++
+                            if (ch in COMMON_KO_CHARS) commonKoHits++
+                        }
                         ch in '\u4E00'..'\u9FFF' -> {
                             kanjiHits++
                             if (ch in COMMON_SC_CHARS) scHits++
@@ -399,8 +408,10 @@ object TextEncodingDetector {
             }
 
             TextEncodingOption.EUC_KR -> {
-                score += (hangulHits.toDouble() / denom) * 130.0
+                score += (hangulHits.toDouble() / denom) * 25.0
+                score += (commonKoHits.toDouble() / denom) * 95.0
                 if (hangulHits == 0) score -= 45.0
+                if (kanjiHits > hangulHits / 3) score -= 55.0
                 if (kanaHits > 0) score -= 20.0
             }
 

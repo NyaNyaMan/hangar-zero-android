@@ -39,6 +39,10 @@ class TextEncodingDetectorTest {
 
         val sjisSample = "これは日本語のシフトJISエンコーディングのテスト文字列です。".toByteArray(Charset.forName("Shift_JIS"))
         assertEquals(TextEncodingOption.SHIFT_JIS, TextEncodingDetector.detect(sjisSample).encoding)
+
+        val euckrSample = "이것은 한국어 인코딩을 테스트하기 위한 문장입니다."
+            .toByteArray(Charset.forName("EUC-KR"))
+        assertEquals(TextEncodingOption.EUC_KR, TextEncodingDetector.detect(euckrSample).encoding)
     }
 
     @Test
